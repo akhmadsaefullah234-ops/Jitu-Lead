@@ -30,7 +30,7 @@ final class InboxShipping
 
     public const TOOLTIP = 'Order OK, perlu ditangani di menu Pengiriman';
 
-    public const PICKUP_FAILED_TOOLTIP = 'Kurir gagal menjemput paket, minta jemput ulang di menu Pengiriman';
+    public const PICKUP_FAILED_TOOLTIP = 'Kurir gagal menjemput paket, minta jemput ulang. Lihat tab Gagal dijemput di menu Pengiriman';
 
     public const FILTER_TOOLTIP = 'Order OK yang belum ditangani dan paket yang gagal dijemput';
 

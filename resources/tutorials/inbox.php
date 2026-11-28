@@ -38,7 +38,7 @@ return [
                 'highlight' => ['.ai-draft']],
         ],
         [
-            'text' => 'Lencana hijau <b>OK</b> berarti pesanan sudah OK tetapi belum ada resi, resinya belum dicetak, atau lead belum dipindah ke Dikemas & dikirim: tangani di menu Pengiriman. Lencana merah <b>Gagal jemput</b> berarti kurir gagal menjemput paketnya (sudah dicetak atau belum): buka chat, lihat nomor resi dan alasan kurir di detail lead, lalu minta jemput ulang lewat menu Pengiriman. Lencana hilang sendiri begitu paket diambil kurir, kirimannya dibatalkan, atau lead keluar dari tahap Dikemas & dikirim. Pilih <b>Closing</b> di atas daftar untuk melihat chat itu saja; bila ada paket gagal jemput, jumlahnya tampil di sebelahnya, mis. <b>Closing (12) · 3 gagal jemput</b>.',
+            'text' => 'Lencana hijau <b>OK</b> berarti pesanan sudah OK tetapi belum ada resi, resinya belum dicetak, atau lead belum dipindah ke Dikemas & dikirim: tangani di menu Pengiriman. Lencana merah <b>Gagal jemput</b> berarti kurir gagal menjemput paketnya (sudah dicetak atau belum): buka chat, lihat nomor resi dan alasan kurir di detail lead, lalu klik <b>Buka tab Gagal dijemput</b> untuk menyalin daftar resi dan minta jemput ulang. Lencana hilang sendiri begitu paket diambil kurir, kirimannya dibatalkan, atau lead keluar dari tahap Dikemas & dikirim. Pilih <b>Closing</b> di atas daftar untuk melihat chat itu saja; bila ada paket gagal jemput, jumlahnya tampil di sebelahnya, mis. <b>Closing (12) · 3 gagal jemput</b>.',
             'alt' => 'Lencana OK di daftar chat dan filter Closing',
             'shot' => ['page' => 'inbox', 'highlight' => ['.wa-filter', '.wa-item:has(.wa-ok) .wa-ok']],
         ],

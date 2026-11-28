@@ -28,6 +28,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\View;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
@@ -166,6 +167,15 @@ class ShipmentResource extends Resource
                     ->searchable(query: fn (Builder $query, string $search) => $query->whereHas('lead', fn (Builder $q) => LeadSearch::apply($q, $search, ['name' => 'leads.name', 'email' => null, 'phone' => 'leads.phone'])))->weight('bold')
                     ->url(fn (Shipment $r) => $r->lead ? Inbox::getUrl(['lead' => $r->lead_id]) : null)
                     ->description(fn (Shipment $r) => $r->lead ? new HtmlString('<a href="'.e(LeadResource::getUrl('edit', ['record' => $r->lead_id])).'" style="text-decoration:underline">Buka lead</a>') : null),
+                // Only on "Gagal dijemput": since when (and how many days), and the courier's reason.
+                TextColumn::make('pickup_failed_at')->label('Gagal dijemput sejak')->placeholder('-')
+                    ->visible(fn ($livewire) => self::onPickupFailedTab($livewire))
+                    ->state(fn (Shipment $r) => $r->pickup_failed_at?->timezone($tz())->format('d M Y H:i'))
+                    ->description(fn (Shipment $r) => $r->pickup_failed_at ? self::daysAgo($r->pickup_failed_at, $tz()) : null)
+                    ->color('danger')->weight('bold'),
+                TextColumn::make('pickup_reason')->label('Alasan kurir')->placeholder('-')->wrap()
+                    ->visible(fn ($livewire) => self::onPickupFailedTab($livewire))
+                    ->state(fn (Shipment $r) => $r->pickupFailedReason()),
                 TextColumn::make('items')->label('Produk')->state(fn (Shipment $r) => self::items($r))->wrap(),
                 MobileDetails::secondary(TextColumn::make('courier'))->label('Kurir')->toggleable(),
                 TextColumn::make('awb')->label('Nomor resi')->searchable(['awb', 'provider_order_no'])->copyable()->copyMessage('Nomor resi disalin')->placeholder('-')
@@ -255,12 +265,75 @@ class ShipmentResource extends Resource
                         ->action(fn (Collection $records) => self::mark($records, true))->deselectRecordsAfterCompletion(),
                     BulkAction::make('markUnprintedBulk')->label('Tandai belum dicetak')->icon(Heroicon::OutlinedArrowUturnLeft)
                         ->action(fn (Collection $records) => self::mark($records, false))->deselectRecordsAfterCompletion(),
+                    BulkAction::make('copyAwbsSelected')->label('Salin daftar resi terpilih')->icon(Heroicon::OutlinedClipboardDocumentList)
+                        ->visible(fn ($livewire) => self::onPickupFailedTab($livewire))
+                        ->modalHeading('Daftar resi gagal dijemput')->modalSubmitAction(false)->modalCancelActionLabel('Tutup')
+                        ->schema(fn (Collection $records) => [self::awbListView($records)]),
                     ShipmentActions::bulkCancel(),
                     ShipmentActions::bulkDelete(),
                 ]),
             ])
-            ->emptyStateHeading('Tidak ada kiriman di sini')
+            ->emptyStateHeading(fn ($livewire) => self::onPickupFailedTab($livewire) ? 'Tidak ada paket yang gagal dijemput.' : 'Tidak ada kiriman di sini')
             ->paginated([25, 50, 100]);
+    }
+
+    public static function onPickupFailedTab(mixed $livewire): bool
+    {
+        return ($livewire->activeTab ?? null) === 'pickup_failed';
+    }
+
+    /** "hari ini", "kemarin", "3 hari": calendar days in the agency's time zone since the failed pickup. */
+    public static function daysAgo(Carbon $at, string $tz): string
+    {
+        $days = (int) $at->copy()->timezone($tz)->startOfDay()->diffInDays(now($tz)->startOfDay());
+
+        return match (true) {
+            $days <= 0 => 'hari ini',
+            $days === 1 => 'kemarin (1 hari)',
+            default => $days.' hari',
+        };
+    }
+
+    /**
+     * The text to paste to the courier: one line per parcel (resi, courier, buyer's name, date of the failed
+     * pickup), grouped by courier. Never a phone number or an address.
+     *
+     * @param  iterable<Shipment>  $shipments
+     */
+    public static function awbList(iterable $shipments, string $tz): string
+    {
+        $groups = collect($shipments)->filter(fn (Shipment $s) => filled($s->awb))
+            ->sortBy(fn (Shipment $s) => [$s->pickup_failed_at?->getTimestamp() ?? PHP_INT_MAX, $s->getKey()])
+            ->groupBy(fn (Shipment $s) => $s->courier ?: 'Kurir lain')->sortKeys();
+
+        return $groups->map(fn (Collection $rows, string $courier) => $courier.' ('.$rows->count().' paket)'."\n"
+            .$rows->map(fn (Shipment $s) => implode(' · ', [
+                $s->awb, $courier, $s->lead?->name ?: '-', 'gagal '.($s->pickup_failed_at?->timezone($tz)->format('d M Y') ?? '-'),
+            ]))->implode("\n"))->implode("\n\n");
+    }
+
+    /** The modal body of "Salin daftar resi": the list in a read-only box and a Salin button. */
+    public static function awbListView(iterable $shipments): View
+    {
+        return View::make('filament.shipments.awb-list')->viewData(self::awbListData($shipments));
+    }
+
+    /** @return array{text: string, count: int} */
+    public static function awbListData(iterable $shipments): array
+    {
+        $tz = app(CurrentTenant::class)->get()?->timezone ?: 'Asia/Jakarta';
+        $rows = collect($shipments);
+
+        return ['text' => self::awbList($rows, $tz), 'count' => $rows->filter(fn (Shipment $s) => filled($s->awb))->count()];
+    }
+
+    /** "Salin daftar resi" (header of the Gagal dijemput tab): every parcel of the tab as filtered, or $records. */
+    public static function copyAwbsAction(string $name, \Closure $records): Action
+    {
+        return Action::make($name)->label('Salin daftar resi')->icon(Heroicon::OutlinedClipboardDocumentList)->color('gray')
+            ->modalHeading('Daftar resi gagal dijemput')->modalSubmitAction(false)->modalCancelActionLabel('Tutup')
+            ->modalDescription('Satu baris per paket, dikelompokkan per kurir. Tanpa nomor HP dan alamat pembeli. Untuk sebagian saja, centang barisnya lalu pilih Salin daftar resi terpilih.')
+            ->schema(fn () => [self::awbListView($records())]);
     }
 
     public static function packingToggle(): Toggle

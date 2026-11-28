@@ -308,7 +308,7 @@ class InboxShippingTest extends TestCase
             ->assertSeeHtml('class="wa-failline"')->assertSee('Gagal dijemput · minta jemput ulang')
             ->assertSee('Alasan kurir: Toko tutup saat kurir datang')
             ->assertSeeHtml('<code>'.$shipment->awb.'</code>')->assertSeeHtml('aria-label="Salin nomor resi"')
-            ->assertSee('Buka menu Pengiriman')->assertSeeHtml('tab=action')
+            ->assertSee('Buka tab Gagal dijemput')->assertSeeHtml('tab=pickup_failed')
             ->assertDontSeeHtml('class="wa-okline"');
 
         // Nothing goes to the buyer and the lead stays where it is.

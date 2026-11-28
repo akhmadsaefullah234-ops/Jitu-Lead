@@ -56,8 +56,58 @@ class Shipment extends Model
             'awb_notified_at' => 'datetime', 'tracked_at' => 'datetime', 'final_at' => 'datetime', 'cancelled_at' => 'datetime',
             'untrackable_at' => 'datetime', 'linked_at' => 'datetime', 'label_saved_at' => 'datetime', 'label_failed_at' => 'datetime',
             'printed_at' => 'datetime', 'automatic' => 'boolean', 'balance_wait_at' => 'datetime', 'balance_needed' => 'integer',
-            'cod_fee' => 'integer', 'cod_disbursement' => 'integer', 'cashback' => 'integer',
+            'cod_fee' => 'integer', 'cod_disbursement' => 'integer', 'cashback' => 'integer', 'pickup_failed_at' => 'datetime',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        // pickup_failed_at follows the status and events, whatever wrote them (tracking, callback, a person).
+        static::saving(function (Shipment $shipment) {
+            if ($shipment->status !== ShipmentStatus::PICKUP_FAILED) {
+                $shipment->pickup_failed_at = null;
+            } elseif ($shipment->isDirty(['status', 'events']) || $shipment->pickup_failed_at === null) {
+                $shipment->pickup_failed_at = self::pickupFailedSince((array) $shipment->events)
+                    ?? ($shipment->getOriginal('status') === ShipmentStatus::PICKUP_FAILED ? $shipment->getOriginal('pickup_failed_at') : null)
+                    ?? now();
+            }
+        });
+    }
+
+    /**
+     * When the courier's current run of failed pickups began: the first pickup_failed event after the last event
+     * with another known status (an event without a status, e.g. a note, changes nothing). Null when the events
+     * hold no pickup_failed after that, e.g. the status came before its event.
+     *
+     * @param  list<array{at?: string, status?: ?string}>  $events
+     */
+    public static function pickupFailedSince(array $events): ?Carbon
+    {
+        $since = null;
+
+        foreach (collect($events)->filter(fn ($e) => is_array($e) && filled($e['at'] ?? null))->sortBy('at') as $event) {
+            $status = $event['status'] ?? null;
+
+            if ($status === ShipmentStatus::PICKUP_FAILED) {
+                $since ??= $event['at'];
+            } elseif ($status !== null) {
+                $since = null;
+            }
+        }
+
+        return $since === null ? null : Carbon::parse($since)->setTimezone(config('app.timezone'));
+    }
+
+    /** The courier's reason for the failed pickup: the status reason, else the newest pickup_failed event's text. */
+    public function pickupFailedReason(): ?string
+    {
+        if (filled($this->status_reason)) {
+            return (string) $this->status_reason;
+        }
+
+        $event = collect((array) $this->events)->filter(fn ($e) => is_array($e) && ($e['status'] ?? null) === ShipmentStatus::PICKUP_FAILED && filled($e['description'] ?? null))->last();
+
+        return $event['description'] ?? null;
     }
 
     public function lead(): BelongsTo
@@ -182,6 +232,7 @@ class Shipment extends Model
         'balance' => 'Menunggu saldo',
         'unprinted' => 'Belum dicetak',
         'printed' => 'Sudah dicetak, menunggu dijemput',
+        'pickup_failed' => 'Gagal dijemput',
         'transit' => 'Dalam perjalanan',
         'action' => 'Perlu tindakan',
         'done' => 'Selesai',
@@ -202,14 +253,32 @@ class Shipment extends Model
                 ->whereIn('status', [ShipmentStatus::PICKED_UP, ShipmentStatus::IN_TRANSIT, ShipmentStatus::OUT_FOR_DELIVERY]),
             'awaiting' => $query->whereIn('state', [self::PENDING, self::ORDERED])->whereNull('error'),
             'balance' => $query->whereIn('state', [self::PENDING, self::ORDERED])->whereNotNull('balance_wait_at')->whereNull('awb'),
-            'action' => $query->whereNull('balance_wait_at')->where(fn ($q) => $q->where('state', self::FAILED)
-                ->orWhere(fn ($q) => $q->whereIn('state', [self::PENDING, self::ORDERED])->whereNotNull('error'))
-                ->orWhereIn('status', ShipmentStatus::ACTION)
-                ->orWhere(fn ($q) => $q->where('state', self::SHIPPED)->whereNull('printed_at')->whereNull('label_path')->whereNotNull('label_failed_at'))),
+            // Failed pickups have their own tab, so they are not counted twice here (actionNeeded() still counts them).
+            'action' => $this->scopeActionNeeded($query)->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', ShipmentStatus::PICKUP_FAILED)),
+            'pickup_failed' => $query->where('state', self::SHIPPED)->whereNull('final_at')->where('status', ShipmentStatus::PICKUP_FAILED),
             'done' => $query->where('status', ShipmentStatus::DELIVERED),
             'cancelled' => $query->where('state', self::CANCELLED),
             default => $query,
         };
+    }
+
+    /**
+     * Everything a person has to act on: refused or stuck resi, a courier status of ShipmentStatus::ACTION (failed
+     * pickups included), a label that could not be fetched. The shipping summary, daily report and their warnings
+     * count this; the "Perlu tindakan" tab is this without the "Gagal dijemput" tab.
+     */
+    public function scopeActionNeeded(Builder $query): Builder
+    {
+        return $query->whereNull('balance_wait_at')->where(fn ($q) => $q->where('state', self::FAILED)
+            ->orWhere(fn ($q) => $q->whereIn('state', [self::PENDING, self::ORDERED])->whereNotNull('error'))
+            ->orWhereIn('status', ShipmentStatus::ACTION)
+            ->orWhere(fn ($q) => $q->where('state', self::SHIPPED)->whereNull('printed_at')->whereNull('label_path')->whereNotNull('label_failed_at')));
+    }
+
+    /** Failed pickups, the oldest failure first. */
+    public function scopeOldestPickupFailure(Builder $query): Builder
+    {
+        return $query->orderBy('pickup_failed_at')->orderBy('id');
     }
 
     /** The newest active (not cancelled or failed) parcel of a lead. */

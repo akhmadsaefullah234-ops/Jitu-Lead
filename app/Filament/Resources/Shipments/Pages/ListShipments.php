@@ -25,11 +25,13 @@ class ListShipments extends ListRecords
 
         foreach (Shipment::TABS as $key => $label) {
             $count = ShipmentResource::getEloquentQuery()->tab($key)->count();
-            // Unprinted: oldest first, the order they are printed in; the others newest first.
+            // Unprinted: oldest first, the order they are printed in; failed pickups: the oldest failure first; the others newest first.
             $tabs[$key] = Tab::make($label)->badge($count ?: null)->badgeColor(match ($key) {
-                'action' => 'danger', 'unprinted', 'balance' => 'warning', default => 'gray'
+                'action', 'pickup_failed' => 'danger', 'unprinted', 'balance' => 'warning', default => 'gray'
             })
-                ->modifyQueryUsing(fn (Builder $query) => $query->tab($key)->orderBy('created_at', $key === 'unprinted' ? 'asc' : 'desc'));
+                ->modifyQueryUsing(fn (Builder $query) => $key === 'pickup_failed'
+                    ? $query->tab($key)->oldestPickupFailure()
+                    : $query->tab($key)->orderBy('created_at', $key === 'unprinted' ? 'asc' : 'desc'));
         }
 
         return $tabs;
@@ -55,20 +57,41 @@ class ListShipments extends ListRecords
                 ->label(fn () => 'Cetak semua yang belum dicetak ('.$this->unprinted()->count().')')
                 ->icon(Heroicon::OutlinedPrinter)->size('lg')
                 ->disabled(fn () => $this->unprinted()->count() === 0)
-                ->modalHeading('Cetak semua label yang belum dicetak')
-                ->modalDescription('Satu PDF berisi semua label, urut dari resi terlama. Setelah PDF jadi, kiriman pindah ke tab "Sudah dicetak".')
+                ->modalHeading(fn () => $this->onPickupFailed() ? 'Cetak semua label gagal dijemput yang belum dicetak' : 'Cetak semua label yang belum dicetak')
+                ->modalDescription(fn () => $this->onPickupFailed()
+                    ? 'Satu PDF berisi label paket di tab ini yang belum dicetak, urut dari yang paling lama gagal. Paket tetap di tab "Gagal dijemput" sampai status kurir berubah.'
+                    : 'Satu PDF berisi semua label, urut dari resi terlama. Setelah PDF jadi, kiriman pindah ke tab "Sudah dicetak".')
                 ->modalSubmitActionLabel('Cetak')
                 ->schema([ShipmentResource::packingToggle()])
-                ->action(fn (array $data) => ShipmentResource::printNow($this->unprinted()->with('lead')->orderBy('created_at')->get(), $this, (bool) ($data['packing_list'] ?? false))),
+                ->action(fn (array $data) => ShipmentResource::printNow($this->ordered($this->unprinted())->with('lead')->get(), $this, (bool) ($data['packing_list'] ?? false))),
+            ShipmentResource::copyAwbsAction('copyAwbs', fn () => $this->getFilteredSortedTableQuery()->with('lead:id,name')->get())
+                ->visible(fn () => $this->onPickupFailed()),
             Action::make('history')->label('Riwayat cetak')->icon(Heroicon::OutlinedClock)->color('gray')
                 ->modalHeading('Riwayat cetak label')->modalSubmitAction(false)->modalCancelActionLabel('Tutup')
                 ->schema([Text::make(fn () => $this->history())]),
         ];
     }
 
+    /**
+     * What "Cetak semua" prints: the unprinted tab, oldest resi first; on "Gagal dijemput" the parcels of that tab
+     * not printed yet, oldest failure first (they stay in that tab after printing).
+     */
     private function unprinted(): Builder
     {
-        return ShipmentResource::getEloquentQuery()->tab('unprinted');
+        return $this->onPickupFailed()
+            ? ShipmentResource::getEloquentQuery()->tab('pickup_failed')->whereNull('printed_at')
+                ->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', Shipment::MANUAL))->whereNotNull('awb')
+            : ShipmentResource::getEloquentQuery()->tab('unprinted');
+    }
+
+    private function ordered(Builder $query): Builder
+    {
+        return $this->onPickupFailed() ? $query->oldestPickupFailure() : $query->orderBy('created_at');
+    }
+
+    public function onPickupFailed(): bool
+    {
+        return $this->activeTab === 'pickup_failed';
     }
 
     /** The last print runs, each with a fresh link while its PDF is kept. Agents see their own runs. */

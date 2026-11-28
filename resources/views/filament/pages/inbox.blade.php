@@ -214,7 +214,7 @@
                             <div class="wa-failline">{{ $ok['label'] }}@if ($ok['reason'])<span> · Alasan kurir: {{ $ok['reason'] }}</span>@endif</div>
                             <div class="wa-faildet">
                                 @if ($ok['awb'])<span>Resi <code>{{ $ok['awb'] }}</code></span><button type="button" x-data x-on:click="navigator.clipboard?.writeText(@js($ok['awb'])); $el.textContent = 'Tersalin'" aria-label="Salin nomor resi">Salin</button>@endif
-                                <a href="{{ \App\Filament\Resources\Shipments\ShipmentResource::getUrl('index', ['tab' => 'action']) }}">Buka menu Pengiriman</a>
+                                <a href="{{ \App\Filament\Resources\Shipments\ShipmentResource::getUrl('index', ['tab' => 'pickup_failed']) }}">Buka tab Gagal dijemput</a>
                             </div>
                         @elseif ($ok)
                             <div class="wa-okline">{{ $ok['label'] }}@if ($ok['reason'])<span> · {{ $ok['reason'] }}</span>@endif</div>

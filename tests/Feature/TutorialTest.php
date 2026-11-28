@@ -309,9 +309,10 @@ class TutorialTest extends TestCase
         $this->assertSame('properti', $agensi->industry()->key);
 
         app(CurrentTenant::class)->run($toko, function () {
-            $this->assertSame(12, Lead::query()->count());
+            $this->assertSame(13, Lead::query()->count());
             $this->assertSame(3, Property::query()->count());
-            $this->assertSame(6, Shipment::query()->count());
+            $this->assertSame(7, Shipment::query()->count());
+            $this->assertSame(1, Shipment::query()->tab('pickup_failed')->count(), 'A failed pickup for the Gagal dijemput tab.');
             $this->assertSame(['Foto produk', 'Price list', 'Testimoni', 'Lainnya'], MediaFolder::query()->orderBy('position')->pluck('name')->all());
             Lead::query()->pluck('phone')->each(fn ($p) => $this->assertMatchesRegularExpression('/^\+?(62|0)899000\d{4}$/', $p));
         });

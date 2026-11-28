@@ -138,6 +138,7 @@ class TokoDemoSeeder extends DemoSeeder
             ['Kiki Contoh', RetailStages::SHIPPING, $ransel, 'Abu-abu', 1, 'Formulir web', 'agent', $address('Jl. Teladan No. 8', 'Medan Baru', 'Medan Baru', 'Kota Medan', 'Sumatera Utara', '20153') + ['payment_type' => 'cod', 'courier' => 'JNE REG', 'shipping_cost' => 32000]],
             ['Lina Contoh', RetailStages::DONE, $mini, 'Krem', 1, 'Referral', 'agent2', $address('Jl. Panutan No. 6', 'Banjarsari', 'Banjarsari', 'Kota Surakarta', 'Jawa Tengah', '57131') + ['payment_type' => 'transfer', 'paid_at' => now()->subDays(6), 'courier' => 'JNE REG', 'shipping_cost' => 14000, 'tracking_number' => 'DEMO0000000011', 'shipped_at' => now()->subDays(5)]],
             ['Maya Contoh', RetailStages::CANCELLED, $raket, 'Merah', 1, 'Iklan Meta', 'agent', []],
+            ['Nina Contoh', RetailStages::SHIPPING, $mini, 'Krem', 1, 'Iklan Meta', 'agent2', $address('Jl. Peragaan No. 10', 'Klojen', 'Klojen', 'Kota Malang', 'Jawa Timur', '65111') + ['payment_type' => 'cod', 'courier' => 'JNE REG', 'shipping_cost' => 16000]],
         ];
 
         $leads = [];
@@ -242,7 +243,7 @@ class TokoDemoSeeder extends DemoSeeder
             'body' => $status === AiDraft::SENT ? $conversation->messages()->where('direction', 'out')->latest('id')->value('body') : null]);
     }
 
-    /** Six parcels: two not printed yet, one waiting for its resi, one on its way, one that needs action, one cancelled. */
+    /** Seven parcels: two not printed yet, one waiting for its resi, one on its way, one failed delivery, one failed pickup, one cancelled. */
     private function parcels(array $leads): void
     {
         $n = 0;
@@ -264,8 +265,16 @@ class TokoDemoSeeder extends DemoSeeder
         // Cancelled before pickup (the order was cancelled after the buyer changed their mind): the Dibatalkan tab's "Hapus".
         $parcel($leads['Maya Contoh'], ['state' => Shipment::CANCELLED, 'awb' => 'DEMO0000000006', 'status' => ShipmentStatus::CANCELLED, 'cancelled_at' => now()->subHours(3), 'final_at' => now()->subHours(3)]);
 
-        foreach (['Gilang Contoh', 'Hana Contoh', 'Indra Contoh', 'Kiki Contoh'] as $i => $name) {
-            $leads[$name]->forceFill(['tracking_number' => 'DEMO000000000'.[1, 2, 4, 5][$i]])->save();
+        // The courier came and could not collect it (Pengiriman > Gagal dijemput), not printed yet.
+        $failedAt = now()->subDay()->setTime(14, 5);
+        $parcel($leads['Nina Contoh'], ['state' => Shipment::SHIPPED, 'awb' => 'DEMO0000000007', 'status' => ShipmentStatus::PICKUP_FAILED, 'raw_status' => 'FAILED TO PICKUP',
+            'status_reason' => 'SHIPMENT NOT READY', 'tracked_at' => now()->subHour(), 'events' => [
+                ['at' => $failedAt->copy()->subHours(5)->toIso8601String(), 'code' => 'AWB', 'status' => ShipmentStatus::AWB_CREATED, 'description' => 'Resi DEMO0000000007 terbit (JNE REG)'],
+                ['at' => $failedAt->toIso8601String(), 'code' => 'FAILED TO PICKUP', 'status' => ShipmentStatus::PICKUP_FAILED, 'description' => 'SHIPMENT NOT READY'],
+            ]])->forceFill(['created_at' => $failedAt->copy()->subHours(5)])->save();
+
+        foreach (['Gilang Contoh', 'Hana Contoh', 'Indra Contoh', 'Kiki Contoh', 'Nina Contoh'] as $i => $name) {
+            $leads[$name]->forceFill(['tracking_number' => 'DEMO000000000'.[1, 2, 4, 5, 7][$i]])->save();
         }
     }
 }

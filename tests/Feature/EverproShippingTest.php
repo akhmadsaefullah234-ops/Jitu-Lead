@@ -2659,7 +2659,11 @@ class EverproShippingTest extends TestCase
         $this->assertSame(ShipmentStatus::PICKUP_FAILED, $fresh->status);
         $this->assertTrue($fresh->needsAction());
         $this->assertTrue($fresh->cancellable());
-        $this->assertSame([$fresh->id], $this->inShop(fn () => Shipment::query()->tab('action')->pluck('id')->all()));
+        // Its own tab "Gagal dijemput", not "Perlu tindakan" (still counted as needing action by the summaries).
+        $this->assertSame([$fresh->id], $this->inShop(fn () => Shipment::query()->tab('pickup_failed')->pluck('id')->all()));
+        $this->assertSame([], $this->inShop(fn () => Shipment::query()->tab('action')->pluck('id')->all()));
+        $this->assertSame([$fresh->id], $this->inShop(fn () => Shipment::query()->actionNeeded()->pluck('id')->all()));
+        $this->assertNotNull($fresh->pickup_failed_at);
         $this->assertSame([], $this->inShop(fn () => Shipment::query()->tab('printed')->pluck('id')->all()));
         $this->assertCount(0, array_slice($this->sent(), $before));
         Mail::assertSent(ShipmentNeedsAction::class);
