@@ -76,6 +76,8 @@
         .dark .wa-failline { color: #fca5a5; } .dark .wa-failline span { color: var(--gray-400); }
         .wa-faildet { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; }
         .wa-faildet code { font-size: .8125rem; overflow-wrap: anywhere; }
+        .wa-faildet button { border: 1px solid var(--gray-300); border-radius: 9999px; padding: .1rem .6rem; font-size: .75rem; font-weight: 600; }
+        .dark .wa-faildet button { border-color: var(--gray-600); }
         .wa-fchip { flex-wrap: wrap; }
         .wa-fchip .fail { color: #b91c1c; font-weight: 600; }
         .wa-fchip[aria-pressed="true"] .fail { color: inherit; }
