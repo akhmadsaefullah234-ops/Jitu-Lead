@@ -8,24 +8,38 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 /**
- * The Inbox's one shipping mark, so an OK order is not lost among the chats: a small green "OK" on the chat card
- * for a closing nobody has handled yet, and the filter "Closing (N)". A lead counts while
+ * The Inbox's one shipping mark per chat card, so an order that still needs someone is not lost among the chats, and
+ * the filter "Closing (N)" that holds them all. A lead counts while
  *
  * (a) it sits in "Dikemas & dikirim" without an active resi, or with a resi issued but not printed yet
- *     (App\Shipping\Shipments\PackingState needs_resi / ready_print); or
- * (b) the buyer confirmed the order (activity order_recorded) but the lead is still in an earlier stage.
+ *     (App\Shipping\Shipments\PackingState needs_resi / ready_print): green "OK";
+ * (b) the buyer confirmed the order (activity order_recorded) but the lead is still in an earlier stage: green "OK";
+ * (c) it sits in "Dikemas & dikirim" and the courier says its newest active parcel was not collected
+ *     (PackingState pickup_failed, printed or not): red "Gagal jemput", until the courier's status moves on
+ *     (picked up, on its way, cancelled) or the lead leaves that stage.
  *
- * It stops counting once the label is printed (printed_at) or the lead leaves that stage. Everything after that
- * (waiting for pickup, failed pickup or delivery, the Everpro location) lives in the Pengiriman menu and the
- * Pipeline, not in the Inbox.
+ * Only the newest parcel that is not cancelled counts (PackingState::forLeads), so an old failed pickup replaced by a
+ * new parcel shows nothing. Everything else (waiting for pickup, on its way, failed delivery, the Everpro location)
+ * lives in the Pengiriman menu and the Pipeline, not in the Inbox. Nothing here messages the buyer or moves the lead.
  */
 final class InboxShipping
 {
+    public const OK = 'ok';
+
+    public const PICKUP_FAILED = 'pickup_failed';
+
     public const TOOLTIP = 'Order OK, perlu ditangani di menu Pengiriman';
 
+    public const PICKUP_FAILED_TOOLTIP = 'Kurir gagal menjemput paket, minta jemput ulang di menu Pengiriman';
+
+    public const FILTER_TOOLTIP = 'Order OK yang belum ditangani dan paket yang gagal dijemput';
+
     /**
-     * @return array<int, array{label: string, reason: ?string}> by lead id, only unhandled closings: the line shown in
-     *                                                           the lead's details ("OK · belum ada resi" / "OK · resi belum dicetak") and why resi otomatis did not run
+     * The marks of $leads, only for leads that need someone: the kind (ok / pickup_failed), the line shown in the
+     * lead's details ("OK · belum ada resi", "OK · resi belum dicetak", "Gagal dijemput · minta jemput ulang"), why
+     * (what stopped resi otomatis, or the courier's reason) and the parcel's resi.
+     *
+     * @return array<int, array{kind: string, label: string, reason: ?string, awb: ?string}> by lead id
      */
     public static function closings(Collection $leads): array
     {
@@ -46,16 +60,18 @@ final class InboxShipping
 
             if ($stageId !== null && (int) $lead->stage_id === $stageId) {
                 if ($state->phase === PackingState::NEEDS_RESI) {
-                    $out[$lead->getKey()] = ['label' => 'OK · belum ada resi', 'reason' => $state->reason];
+                    $out[$lead->getKey()] = self::mark(self::OK, 'OK · belum ada resi', $state->reason);
                 } elseif ($state->phase === PackingState::READY) {
-                    $out[$lead->getKey()] = ['label' => 'OK · resi belum dicetak', 'reason' => null];
+                    $out[$lead->getKey()] = self::mark(self::OK, 'OK · resi belum dicetak');
+                } elseif ($state->phase === PackingState::PICKUP_FAILED) {
+                    $out[$lead->getKey()] = self::mark(self::PICKUP_FAILED, 'Gagal dijemput · minta jemput ulang', filled($state->reason) ? (string) $state->reason : null, $state->shipment?->awb);
                 }
 
                 continue;
             }
 
             if ($state->shipment === null && blank($lead->tracking_number) && isset($recorded[$lead->getKey()]) && in_array((int) $lead->stage_id, $early, true)) {
-                $out[$lead->getKey()] = ['label' => 'OK · belum ada resi', 'reason' => 'pembeli sudah konfirmasi pesanan; pindahkan ke Dikemas & dikirim'];
+                $out[$lead->getKey()] = self::mark(self::OK, 'OK · belum ada resi', 'pembeli sudah konfirmasi pesanan; pindahkan ke Dikemas & dikirim');
             }
         }
 
@@ -63,9 +79,9 @@ final class InboxShipping
     }
 
     /**
-     * The unhandled closings among the chats $visible may see (also beyond the newest 100): the filter "Closing".
+     * The leads that need someone among the chats $visible may see (also beyond the newest 100): the filter "Closing".
      *
-     * @return array<int, array{label: string, reason: ?string}> by lead id, as closings()
+     * @return array<int, array{kind: string, label: string, reason: ?string, awb: ?string}> by lead id, as closings()
      */
     public static function waiting(Builder $visible): array
     {
@@ -78,6 +94,18 @@ final class InboxShipping
             ->limit(500)->get();
 
         return self::closings($leads);
+    }
+
+    /** How many of closings() / waiting() are failed pickups: the "· N gagal jemput" on the filter chip. */
+    public static function pickupFailedCount(array $marks): int
+    {
+        return count(array_filter($marks, fn (array $mark) => $mark['kind'] === self::PICKUP_FAILED));
+    }
+
+    /** @return array{kind: string, label: string, reason: ?string, awb: ?string} */
+    private static function mark(string $kind, string $label, ?string $reason = null, ?string $awb = null): array
+    {
+        return ['kind' => $kind, 'label' => $label, 'reason' => $reason, 'awb' => $awb];
     }
 
     /** @return array<int, true> leads with a recorded order */

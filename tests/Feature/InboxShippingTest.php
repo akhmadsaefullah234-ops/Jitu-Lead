@@ -11,17 +11,19 @@ use App\Models\Shipment;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Models\WaConversation;
+use App\Models\WaMessage;
 use App\Shipping\Carriers\ShipmentStatus;
 use App\Shipping\Shipments\AutoShipments;
 use App\Shipping\Shipments\InboxShipping;
 use App\Support\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 use Tests\TestCase;
 
 /**
- * The Inbox's one shipping mark: a green "OK" on the card of a closing nobody has handled yet, the line with the
- * reason in the lead details, and the filter "Closing (N)".
+ * The Inbox's one shipping mark: a green "OK" on the card of a closing nobody has handled yet, a red "Gagal jemput"
+ * on a parcel the courier did not collect, the line with the reason in the lead details, and the filter "Closing (N)".
  */
 class InboxShippingTest extends TestCase
 {
@@ -184,5 +186,163 @@ class InboxShippingTest extends TestCase
         $this->inShop(fn () => $lead->forceFill(['stage_id' => $this->stageId(RetailStages::CANCELLED)])->save());
 
         $this->assertStringNotContainsString('wa-ok', $this->card(Livewire::test(Inbox::class)->html(), $lead));
+    }
+
+    // ---- Gagal jemput (Prompt O) ----------------------------------------------------------------------------
+
+    private function pickupFailed(Lead $lead, array $attributes = []): Shipment
+    {
+        return $this->parcel($lead, $attributes + ['status' => ShipmentStatus::PICKUP_FAILED, 'status_reason' => 'Toko tutup saat kurir datang', 'tracked_at' => now()]);
+    }
+
+    public function test_a_failed_pickup_gets_one_red_mark_printed_or_not_and_joins_the_filter(): void
+    {
+        $printed = $this->chat('Gagal Jemput Cetak', wroteAt: '-4 hours');
+        $this->pickupFailed($printed, ['printed_at' => now()->subDay()]);
+        $unprinted = $this->chat('Gagal Jemput Belum Cetak', wroteAt: '-3 hours');
+        $this->pickupFailed($unprinted, ['status_reason' => null]);
+        $ok = $this->chat('Perlu Resi', wroteAt: '-2 hours');
+        $this->parcel($this->chat('Sudah Cetak', wroteAt: '-1 hour'), ['printed_at' => now()]);
+        $this->chat('Tanya Saja', RetailStages::INQUIRY, wroteAt: '-1 minute');
+
+        $closings = $this->inShop(fn () => InboxShipping::closings(Lead::query()->get()));
+        $this->assertEqualsCanonicalizing([$printed->id, $unprinted->id, $ok->id], array_keys($closings));
+        $this->assertSame(InboxShipping::PICKUP_FAILED, $closings[$printed->id]['kind']);
+        $this->assertSame(InboxShipping::PICKUP_FAILED, $closings[$unprinted->id]['kind']);
+        $this->assertSame(InboxShipping::OK, $closings[$ok->id]['kind']);
+        $this->assertSame(['Gagal dijemput · minta jemput ulang', 'Toko tutup saat kurir datang'], [$closings[$printed->id]['label'], $closings[$printed->id]['reason']]);
+        $this->assertNull($closings[$unprinted->id]['reason']);
+
+        $page = Livewire::test(Inbox::class);
+        $html = $page->html();
+
+        foreach ([$printed, $unprinted] as $lead) {
+            $card = $this->card($html, $lead);
+            $this->assertSame(1, substr_count($card, 'class="wa-fail"'), $lead->name);
+            $this->assertStringContainsString('>Gagal jemput</span>', $card);
+            $this->assertStringContainsString('title="'.InboxShipping::PICKUP_FAILED_TOOLTIP.'"', $card);
+            $this->assertStringNotContainsString('wa-ok', $card, 'One mark per card.');
+            $this->assertStringNotContainsString('Toko tutup', $card, 'No reason on the card.');
+        }
+
+        $this->assertStringNotContainsString('class="wa-fail"', $this->card($html, $ok));
+        $this->assertSame(1, substr_count($this->card($html, $ok), 'class="wa-ok"'));
+
+        // The filter counts both kinds and says how many failed pickups are among them.
+        $this->assertSame(3, $page->viewData('closingCount'));
+        $this->assertSame(2, $page->viewData('pickupFailedCount'));
+        $this->assertMatchesRegularExpression('#Closing \(3\)(<!--.*?-->)*<span class="fail">· 2 gagal jemput</span>#', $page->html());
+        $this->assertSame(['Tanya Saja', 'Sudah Cetak', 'Perlu Resi', 'Gagal Jemput Belum Cetak', 'Gagal Jemput Cetak'], $page->viewData('conversations')->pluck('lead.name')->all(), 'Newest message first.');
+
+        $filtered = Livewire::test(Inbox::class)->set('filter', 'closing');
+        $this->assertSame(['Perlu Resi', 'Gagal Jemput Belum Cetak', 'Gagal Jemput Cetak'], $filtered->viewData('conversations')->pluck('lead.name')->all());
+    }
+
+    public function test_the_filter_chip_says_nothing_extra_without_failed_pickups(): void
+    {
+        $this->chat('Perlu Resi');
+
+        $page = Livewire::test(Inbox::class);
+        $this->assertSame(0, $page->viewData('pickupFailedCount'));
+        $page->assertSee('Closing (1)')->assertDontSee('gagal jemput');
+    }
+
+    public function test_the_failed_pickup_mark_goes_once_the_courier_moves_on(): void
+    {
+        $collected = $this->pickupFailed($a = $this->chat('Diambil'), ['printed_at' => now()]);
+        $cancelled = $this->pickupFailed($b = $this->chat('Dibatalkan'), ['printed_at' => now()]);
+        $this->assertSame(2, Livewire::test(Inbox::class)->viewData('pickupFailedCount'));
+
+        $this->inShop(function () use ($collected, $cancelled, $b) {
+            $collected->forceFill(['status' => ShipmentStatus::IN_TRANSIT, 'status_reason' => null])->save();
+            $cancelled->forceFill(['state' => Shipment::CANCELLED, 'status' => ShipmentStatus::CANCELLED, 'cancelled_at' => now(), 'final_at' => now()])->save();
+            $b->forceFill(['tracking_number' => $cancelled->awb])->save();
+        });
+
+        $page = Livewire::test(Inbox::class);
+        $html = $page->html();
+        $this->assertSame(0, $page->viewData('pickupFailedCount'));
+        $this->assertSame(0, $page->viewData('closingCount'));
+
+        foreach ([$a, $b] as $lead) {
+            $this->assertStringNotContainsString('class="wa-fail"', $this->card($html, $lead), $lead->name);
+            $this->assertStringNotContainsString('wa-ok', $this->card($html, $lead), $lead->name);
+        }
+    }
+
+    public function test_an_old_failed_pickup_replaced_by_a_new_parcel_shows_no_mark(): void
+    {
+        // The first parcel was never collected; the shop made a new one, which is printed and waits for the courier.
+        $this->pickupFailed($printed = $this->chat('Kiriman Baru Dicetak'), ['printed_at' => now()->subDays(2)]);
+        $this->parcel($printed, ['printed_at' => now()]);
+        // Same, but the new resi is not printed yet: it is an OK again, not a failed pickup.
+        $this->pickupFailed($ready = $this->chat('Kiriman Baru Siap Cetak'), ['printed_at' => now()->subDays(2)]);
+        $this->parcel($ready);
+
+        $closings = $this->inShop(fn () => InboxShipping::closings(Lead::query()->get()));
+        $this->assertSame([$ready->id], array_keys($closings));
+        $this->assertSame(InboxShipping::OK, $closings[$ready->id]['kind']);
+
+        $html = Livewire::test(Inbox::class)->html();
+        $this->assertStringNotContainsString('class="wa-fail"', $html);
+        $this->assertStringNotContainsString('wa-ok', $this->card($html, $printed));
+    }
+
+    public function test_a_failed_pickup_outside_the_shipping_stage_gets_no_mark(): void
+    {
+        $this->pickupFailed($done = $this->chat('Sudah Selesai', RetailStages::DONE), ['printed_at' => now()]);
+        $this->pickupFailed($cancelled = $this->chat('Sudah Batal', RetailStages::CANCELLED), ['printed_at' => now()]);
+        $this->pickupFailed($order = $this->chat('Masih Order', RetailStages::ORDER), ['printed_at' => now()]);
+        $this->inShop(fn () => $order->activities()->create(['type' => 'order_recorded', 'body' => 'Pesanan dicatat']));
+
+        $page = Livewire::test(Inbox::class);
+        $this->assertSame(0, $page->viewData('closingCount'));
+        $page->assertDontSeeHtml('class="wa-fail"')->assertDontSeeHtml('class="wa-filter"');
+    }
+
+    public function test_the_lead_details_say_ask_for_a_new_pickup_with_the_resi_and_a_link(): void
+    {
+        $shipment = $this->pickupFailed($lead = $this->chat('Gagal Jemput'), ['printed_at' => now()]);
+
+        Livewire::test(Inbox::class, ['leadId' => $lead->id])
+            ->assertSeeHtml('class="wa-failline"')->assertSee('Gagal dijemput · minta jemput ulang')
+            ->assertSee('Alasan kurir: Toko tutup saat kurir datang')
+            ->assertSeeHtml('<code>'.$shipment->awb.'</code>')->assertSeeHtml('aria-label="Salin nomor resi"')
+            ->assertSee('Buka menu Pengiriman')->assertSeeHtml('tab=action')
+            ->assertDontSeeHtml('class="wa-okline"');
+
+        // Nothing goes to the buyer and the lead stays where it is.
+        $this->inShop(function () use ($lead) {
+            $this->assertSame(0, WaMessage::query()->whereIn('conversation_id', WaConversation::query()->where('lead_id', $lead->id)->select('id'))->count());
+            $this->assertSame($this->stageId(RetailStages::SHIPPING), (int) $lead->fresh()->stage_id);
+        });
+    }
+
+    public function test_the_marks_take_no_extra_query_per_card(): void
+    {
+        $queries = function (): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            Livewire::test(Inbox::class)->html();
+            $count = count(DB::getQueryLog());
+            DB::disableQueryLog();
+
+            return $count;
+        };
+
+        foreach (range(1, 2) as $i) {
+            $this->pickupFailed($this->chat('Gagal '.$i), ['printed_at' => now()]);
+            $this->parcel($this->chat('Siap '.$i));
+        }
+        $few = $queries();
+
+        foreach (range(3, 8) as $i) {
+            $this->pickupFailed($this->chat('Gagal '.$i), ['printed_at' => now()]);
+            $this->parcel($this->chat('Siap '.$i));
+        }
+        $many = $queries();
+
+        $this->assertSame(16, Livewire::test(Inbox::class)->viewData('closingCount'));
+        $this->assertSame($few, $many, 'The same queries for 4 or 16 marked cards.');
     }
 }
