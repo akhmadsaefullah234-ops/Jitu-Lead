@@ -9,7 +9,7 @@ return [
     'intro' => '<p>Semua kiriman yang dibuat lewat penyedia pengiriman. Menu ini tampil bila akun sudah terhubung ke Everpro.</p>',
     'steps' => [
         [
-            'text' => 'Buka <b>Pengiriman</b>. Tab yang tersedia: Menunggu resi, Menunggu saldo, <b>Belum dicetak</b> (terbuka pertama, resi terlama di atas), Sudah dicetak menunggu dijemput, Dalam perjalanan, Perlu tindakan, Selesai, dan Dibatalkan.',
+            'text' => 'Buka <b>Pengiriman</b>. Tab yang tersedia: Menunggu resi, Menunggu saldo, <b>Belum dicetak</b> (terbuka pertama, resi terlama di atas), Sudah dicetak menunggu dijemput, <b>Gagal dijemput</b>, Dalam perjalanan, Perlu tindakan, Selesai, dan Dibatalkan.',
             'alt' => 'Halaman Kiriman dengan tab Menunggu resi, Belum dicetak, Dalam perjalanan, Perlu tindakan',
             'shot' => ['page' => 'kiriman', 'highlight' => ['.fi-tabs']],
         ],
@@ -43,6 +43,18 @@ return [
                 'highlight' => ['.fi-modal-window:visible .fi-modal-content']],
         ],
         [
+            'text' => 'Tab <b>Gagal dijemput</b> (angka merah) berisi paket yang kurirnya datang tetapi tidak mengambil paket, sudah dicetak maupun belum. Selesaikan hari itu juga dengan kurir. Yang paling lama gagal ada di atas; kolom <b>Gagal dijemput sejak</b> menunjukkan tanggal dan sudah berapa hari, dan <b>Alasan kurir</b> menampilkan keterangan kurir, mis. SHIPMENT NOT READY. Paket yang belum dicetak bisa dicetak dari sini (per baris, terpilih, atau Cetak semua) dan tetap di tab ini sampai status kurir berubah.',
+            'alt' => 'Tab Gagal dijemput dengan kolom tanggal gagal dan alasan kurir',
+            'shot' => ['page' => 'kiriman', 'steps' => [['click' => '.fi-tabs-item:has-text("Gagal dijemput")'], ['wait' => 800]], 'mobile' => true,
+                'highlight' => ['.fi-tabs-item:has-text("Gagal dijemput")', '.fi-ta-row >> nth=0']],
+        ],
+        [
+            'text' => 'Klik <b>Salin daftar resi</b> untuk teks siap tempel ke kurir atau penyedia: satu baris per paket (nomor resi, kurir, nama pembeli, tanggal gagal), dikelompokkan per kurir, tanpa nomor HP dan alamat. Daftar mengikuti filter dan pencarian; untuk sebagian saja, centang barisnya lalu pilih <b>Tindakan > Salin daftar resi terpilih</b>. Klik <b>Salin</b>, lalu minta jemput ulang lewat dashboard penyedia atau kurir.',
+            'alt' => 'Jendela Daftar resi gagal dijemput dengan tombol Salin',
+            'shot' => ['page' => 'kiriman', 'steps' => [['click' => '.fi-tabs-item:has-text("Gagal dijemput")'], ['wait' => 800], ['click' => 'button:has-text("Salin daftar resi")'], ['waitFor' => '.fi-modal-window:visible']],
+                'highlight' => ['.fi-modal-window:visible .fi-modal-content']],
+        ],
+        [
             'text' => 'Tab <b>Perlu tindakan</b> berisi paket gagal antar, retur, label gagal, dan resi gagal. Bila label gagal diambil, klik <b>Ambil ulang label</b> di baris itu.',
             'alt' => 'Tab Perlu tindakan berisi kiriman gagal antar',
             'shot' => ['page' => 'kiriman', 'steps' => [['click' => '.fi-tabs-item:has-text("Perlu tindakan")'], ['wait' => 500]],
@@ -50,5 +62,5 @@ return [
         ],
     ],
     'tips' => ['Cari berdasarkan nama, HP, atau nomor resi. Filter tersedia untuk tanggal resi, kurir, cara bayar (COD atau transfer), dan produk.'],
-    'perhatian' => ['Tautan PDF berlaku 1 jam. Label tiap paket disimpan 90 hari, dan PDF cetakan di Riwayat cetak 30 hari.'],
+    'perhatian' => ['Jemput ulang belum bisa diminta dari JITU LEAD: minta lewat dashboard penyedia atau kurir. Paket keluar sendiri dari tab Gagal dijemput begitu kurir mengambilnya atau kirimannya dibatalkan.', 'Tautan PDF berlaku 1 jam. Label tiap paket disimpan 90 hari, dan PDF cetakan di Riwayat cetak 30 hari.'],
 ];

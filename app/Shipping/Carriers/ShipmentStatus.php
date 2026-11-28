@@ -53,7 +53,10 @@ final class ShipmentStatus
 
     public const FINAL = [self::DELIVERED, self::RETURNED, self::CANCELLED];
 
-    /** Statuses a person has to act on (Pengiriman > Perlu tindakan). */
+    /**
+     * Statuses a person has to act on (Shipment::scopeActionNeeded: warnings, shipping summary, daily report). In
+     * the Pengiriman menu pickup_failed has its own tab "Gagal dijemput"; the others are under "Perlu tindakan".
+     */
     public const ACTION = [self::PICKUP_FAILED, self::DELIVERY_FAILED, self::RETURNING, self::RETURNED];
 
     /** Our status for a provider's code, or null when the code is not known. */

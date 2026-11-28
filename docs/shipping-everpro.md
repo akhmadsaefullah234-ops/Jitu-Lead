@@ -157,9 +157,27 @@ memakai penyedia pengiriman memuat blok **📦 Pengiriman** yang sama.
   bertambah) ke `storage/app/private/labels/{tenant}/{tanggal}/{resi}.pdf`. Gagal terus = "Label belum tersedia" di tab
   Perlu tindakan, dengan tombol **Ambil ulang label**. Cetak memakai file tersimpan, lalu penyedia bila belum ada.
   Disimpan 90 hari (`carriers.label_store_days`), lalu dihapus `shipping:labels-prune`.
-- Tab: **Belum dicetak** (bawaan, terlama dulu), **Sudah dicetak, menunggu dijemput**, **Dalam perjalanan**, **Perlu
-  tindakan** (gagal antar, retur, label gagal, resi gagal), **Selesai**, **Dibatalkan**, masing-masing dengan jumlah.
-  Filter tanggal, kurir, COD/transfer, produk; cari nama, HP, resi.
+- Tab: **Belum dicetak** (bawaan, terlama dulu), **Sudah dicetak, menunggu dijemput**, **Gagal dijemput**, **Dalam
+  perjalanan**, **Perlu tindakan** (gagal antar, retur, label gagal, resi gagal), **Selesai**, **Dibatalkan**,
+  masing-masing dengan jumlah. Filter tanggal, kurir, COD/transfer, produk; cari nama, HP, resi. Di HP tab turun baris,
+  tanpa gulir ke samping.
+- **Gagal dijemput** (badge merah, `Shipment::scopeTab('pickup_failed')`): kiriman `state` shipped, belum final,
+  berstatus `pickup_failed`, sudah dicetak maupun belum. Paket ini tidak lagi masuk **Perlu tindakan** (tidak dihitung
+  dua kali), tetapi `ShipmentStatus::ACTION` tidak berubah: ringkasan pengiriman, laporan harian, dan peringatan
+  menghitung lewat `Shipment::scopeActionNeeded()`, yang tetap memuat gagal dijemput. Urut dari yang paling lama gagal:
+  `shipments.pickup_failed_at` = kejadian `pickup_failed` pertama di `events` sejak kejadian terakhir dengan status lain
+  (diisi hook `saving` model; kosong lagi begitu status berubah). Kolom **Gagal dijemput sejak** (tanggal dan berapa hari)
+  dan **Alasan kurir** (`status_reason`, atau deskripsi kejadiannya). **Salin daftar resi** (semua paket tab ini menurut
+  filter, pencarian, dan hak akses) atau **Salin daftar resi terpilih**: jendela dengan teks siap tempel dan tombol Salin,
+  satu baris per paket (resi, kurir, nama pembeli, tanggal gagal), dikelompokkan per kurir, tanpa HP atau alamat. Cetak
+  per baris, terpilih, dan **Cetak semua yang belum dicetak** (di tab ini: hanya paket tab ini) tersedia; paket tetap di
+  tab ini setelah dicetak sampai statusnya berubah, dibatalkan, atau final. Tautan di panel lead Inbox membuka tab ini
+  (`?tab=pickup_failed`).
+- **Jemput ulang otomatis belum ada.** Dokumen ini hanya menyebut endpoint lokasi, `/shipment/v2/rates`,
+  `/shipment/v2/orders`, `GET /shipment/v1/orders` dan `/shipment/v1/orders/{awb}/label`; `EverproCarrier` juga memakai
+  `/shipment/v1/pickup-times` (jadwal jemput saat membuat order), generate, awb, track, dan cancel. Tidak ada fungsi
+  resmi untuk meminta jemput ulang order yang gagal dijemput, jadi tidak dibuat (periksa 28-11-2026). Jemput ulang
+  diminta lewat dashboard Everpro atau kurir sampai Everpro memberi endpoint resminya.
 - **Batalkan** (per baris, dan **Batalkan terpilih** untuk banyak baris) membatalkan kiriman baris itu, bukan kiriman
   terbaru lead, lewat `Shipments::cancel()` dengan nomor order penyedia baris itu. Hanya bila `Shipment::cancellable()`:
   belum diambil kurir (status kosong, resi terbit, atau gagal dijemput) atau masih menunggu saldo; bukan resi yang

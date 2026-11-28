@@ -40,7 +40,7 @@ class ShippingSummary
             'failed' => $failedLeads + $own(Shipment::query()->where('state', Shipment::FAILED)->where('automatic', false)->whereBetween('updated_at', [$from, $to]))->count(),
             'skipped' => ($leads ? clone $leads : Lead::query())->where('auto_shipment_state', AutoShipments::SKIPPED)->whereBetween('leads.updated_at', [$from, $to])->count(),
             'unprinted' => $own(Shipment::query()->tab('unprinted'))->count(),
-            'action' => $own(Shipment::query()->tab('action'))->whereNull('final_at')->count(),
+            'action' => $own(Shipment::query()->actionNeeded())->whereNull('final_at')->count(),
             'balance' => $own(Shipment::query()->tab('balance'))->count(),
         ];
     }
