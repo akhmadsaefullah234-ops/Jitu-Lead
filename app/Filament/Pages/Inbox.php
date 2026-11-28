@@ -79,7 +79,7 @@ class Inbox extends Page
 
     public string $draft = '';
 
-    /** Chat list filter: "all", or "closing" (OK orders nobody has handled yet, App\Shipping\Shipments\InboxShipping). */
+    /** Chat list filter: "all", or "closing" (OK orders nobody has handled yet and failed pickups, App\Shipping\Shipments\InboxShipping). */
     #[Url(as: 'f')]
     public string $filter = 'all';
 
@@ -140,12 +140,12 @@ class Inbox extends Page
         $decision = $conversation ? app(RouteSelector::class)->decide($conversation) : null;
 
         $shipping = ShipmentActions::available();
-        // Every unhandled closing (also beyond the 100 newest): the filter "Closing (N)", hidden while there is none.
+        // Every unhandled closing and failed pickup (also beyond the 100 newest): the filter "Closing (N)", hidden while there is none.
         $waiting = $shipping ? InboxShipping::waiting(LeadResource::getEloquentQuery()) : [];
         $search = trim($this->search);
         // A search looks through every chat the user may see, so the "Closing" filter steps aside while it runs.
         $filter = $search === '' && $this->filter === 'closing' && $waiting !== [] ? 'closing' : 'all';
-        // Newest message first, always: the OK mark never reorders the list.
+        // Newest message first, always: the OK / Gagal jemput mark never reorders the list.
         // The search narrows the query before the limit of 100, so older chats are found too.
         $conversations = static::visibleConversations()
             ->when($search !== '', fn ($q) => $q->whereIn('lead_id', LeadSearch::apply(LeadResource::getEloquentQuery(), $search, ['name' => 'leads.name', 'email' => 'leads.email', 'phone' => 'leads.phone'])->select('leads.id')))
@@ -160,6 +160,7 @@ class Inbox extends Page
             'searching' => $search !== '',
             'closings' => $closings,
             'closingCount' => count($waiting),
+            'pickupFailedCount' => InboxShipping::pickupFailedCount($waiting),
             'parcelAttention' => ParcelFollowUps::attention($conversations->pluck('lead_id')->push($conversation?->lead_id)),
             'parcelFollowUp' => ParcelFollowUps::activeFor($conversation?->lead),
             'conversation' => $conversation?->load(['lead.stage', 'lead.owner', 'lead.property', 'messages.channel']),

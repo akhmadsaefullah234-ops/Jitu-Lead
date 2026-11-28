@@ -68,6 +68,17 @@
         .wa-item .n .wa-tags { display: inline-flex; gap: .25rem; align-items: center; flex: none; }
         .wa-ok { background: #15803d; color: white; border-radius: 9999px; padding: 0 .45rem; font-size: .75rem; font-weight: 700; }
         .dark .wa-ok { background: #22c55e; color: #052e16; }
+        /* A failed pickup: red, same size as OK. */
+        .wa-fail { background: #b91c1c; color: white; border-radius: 9999px; padding: 0 .45rem; font-size: .75rem; font-weight: 700; white-space: nowrap; }
+        .dark .wa-fail { background: #f87171; color: #450a0a; }
+        .wa-failline { color: #991b1b; font-weight: 600; }
+        .wa-failline span { color: var(--gray-600); font-weight: 400; }
+        .dark .wa-failline { color: #fca5a5; } .dark .wa-failline span { color: var(--gray-400); }
+        .wa-faildet { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; }
+        .wa-faildet code { font-size: .8125rem; overflow-wrap: anywhere; }
+        .wa-fchip { flex-wrap: wrap; }
+        .wa-fchip .fail { color: #b91c1c; font-weight: 600; }
+        .wa-fchip[aria-pressed="true"] .fail { color: inherit; }
         .wa-okline { color: #166534; font-weight: 600; }
         .wa-okline span { color: var(--gray-600); font-weight: 400; }
         .dark .wa-okline { color: #86efac; } .dark .wa-okline span { color: var(--gray-400); }
@@ -138,12 +149,12 @@
             @if ($closingCount > 0 && ! $searching)
                 <div class="wa-filter" role="group" aria-label="Saring chat">
                     <button type="button" class="wa-fchip" aria-pressed="{{ $activeFilter === 'all' ? 'true' : 'false' }}" wire:click="$set('filter', 'all')">Semua</button>
-                    <button type="button" class="wa-fchip" aria-pressed="{{ $activeFilter === 'closing' ? 'true' : 'false' }}" wire:click="$set('filter', 'closing')">Closing ({{ $closingCount }})</button>
+                    <button type="button" class="wa-fchip" aria-pressed="{{ $activeFilter === 'closing' ? 'true' : 'false' }}" wire:click="$set('filter', 'closing')" title="{{ \App\Shipping\Shipments\InboxShipping::FILTER_TOOLTIP }}">Closing ({{ $closingCount }})@if ($pickupFailedCount > 0)<span class="fail">· {{ $pickupFailedCount }} gagal jemput</span>@endif</button>
                 </div>
             @endif
             @forelse ($conversations as $c)
                 <button type="button" class="wa-item" wire:key="c-{{ $c->id }}" wire:click="open({{ $c->lead_id }})" aria-current="{{ $conversation?->id === $c->id ? 'true' : 'false' }}">
-                    <div class="n"><span>{{ $c->lead->name }}</span>@if ($c->lead->spamReasons())<span class="wa-spam" title="{{ implode(', ', $c->lead->spamReasons()) }}">Dicurigai spam</span>@endif@if ($why = $parcelAttention[$c->lead_id] ?? null)<span class="wa-act" title="Follow-up paket berhenti: {{ $why }}">Perlu tindakan</span>@endif@if (isset($closings[$c->lead_id]) || $c->unread_count)<span class="wa-tags">@if (isset($closings[$c->lead_id]))<span class="wa-ok" title="{{ \App\Shipping\Shipments\InboxShipping::TOOLTIP }}" aria-label="{{ \App\Shipping\Shipments\InboxShipping::TOOLTIP }}">OK</span>@endif @if ($c->unread_count)<span class="wa-badge">{{ $c->unread_count }}</span>@endif</span>@endif</div>
+                    <div class="n"><span>{{ $c->lead->name }}</span>@if ($c->lead->spamReasons())<span class="wa-spam" title="{{ implode(', ', $c->lead->spamReasons()) }}">Dicurigai spam</span>@endif@if ($why = $parcelAttention[$c->lead_id] ?? null)<span class="wa-act" title="Follow-up paket berhenti: {{ $why }}">Perlu tindakan</span>@endif@if (isset($closings[$c->lead_id]) || $c->unread_count)<span class="wa-tags">@if (($closings[$c->lead_id]['kind'] ?? null) === \App\Shipping\Shipments\InboxShipping::PICKUP_FAILED)<span class="wa-fail" title="{{ \App\Shipping\Shipments\InboxShipping::PICKUP_FAILED_TOOLTIP }}" aria-label="{{ \App\Shipping\Shipments\InboxShipping::PICKUP_FAILED_TOOLTIP }}">Gagal jemput</span>@elseif (isset($closings[$c->lead_id]))<span class="wa-ok" title="{{ \App\Shipping\Shipments\InboxShipping::TOOLTIP }}" aria-label="{{ \App\Shipping\Shipments\InboxShipping::TOOLTIP }}">OK</span>@endif @if ($c->unread_count)<span class="wa-badge">{{ $c->unread_count }}</span>@endif</span>@endif</div>
                     <div class="p">{{ $c->lead->phone }} · {{ $c->last_message_at?->diffForHumans() }}</div>
                     @if ($preview = \App\WhatsApp\MessageContent::preview($c->latestMessage))<div class="p wa-last" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ $c->latestMessage->direction === 'out' ? 'Anda: ' : '' }}{{ $preview }}</div>@endif
                     @if ($seesAll && $c->lead->owner)<div class="p">Agen: {{ $c->lead->owner->name }}</div>@endif
@@ -197,7 +208,13 @@
                                 @if ($lead->ad_url && preg_match('#^https?://#i', $lead->ad_url))<a href="{{ $lead->ad_url }}" target="_blank" rel="noopener nofollow">{{ $lead->ad_title ?: 'ID '.$lead->ad_id }}</a>@else{{ $lead->ad_title ?: 'ID '.$lead->ad_id }}@endif
                             </div>
                         @endif
-                        @if ($ok = $closings[$lead->id] ?? null)
+                        @if (($ok = $closings[$lead->id] ?? null) && $ok['kind'] === \App\Shipping\Shipments\InboxShipping::PICKUP_FAILED)
+                            <div class="wa-failline">{{ $ok['label'] }}@if ($ok['reason'])<span> · Alasan kurir: {{ $ok['reason'] }}</span>@endif</div>
+                            <div class="wa-faildet">
+                                @if ($ok['awb'])<span>Resi <code>{{ $ok['awb'] }}</code></span><button type="button" x-data x-on:click="navigator.clipboard?.writeText(@js($ok['awb'])); $el.textContent = 'Tersalin'" aria-label="Salin nomor resi">Salin</button>@endif
+                                <a href="{{ \App\Filament\Resources\Shipments\ShipmentResource::getUrl('index', ['tab' => 'action']) }}">Buka menu Pengiriman</a>
+                            </div>
+                        @elseif ($ok)
                             <div class="wa-okline">{{ $ok['label'] }}@if ($ok['reason'])<span> · {{ $ok['reason'] }}</span>@endif</div>
                         @endif
                         @if ($lead->payment_proof_at && ! $lead->paid_at)
