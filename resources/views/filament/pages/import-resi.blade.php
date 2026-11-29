@@ -15,6 +15,7 @@
             <li>Ekspor daftar pesanan dari aplikasi atau dashboard penyedia (CSV atau XLSX) yang berisi nomor resi, nama, dan HP penerima.</li>
             <li>Klik <b>Unggah file ekspor</b>. Kolom ditebak dari judulnya; ubah di bawah bila salah.</li>
             <li>Periksa pencocokan. Baris <b>Cocok</b> sudah dipilih; baris lain pilih lead-nya atau biarkan "Lewati".</li>
+            <li>Periksa kolom <b>Bayar</b>: terisi dari order Everpro dengan nomor resi itu, atau dari lead. Bila kosong, pilih COD atau Transfer (COD wajib dengan total).</li>
             <li>Klik <b>Simpan yang dipilih</b>. Resi ikut dilacak; pembeli hanya mendapat pesan untuk perubahan status setelah ini.</li>
         </ol>
     </x-filament::section>
@@ -22,7 +23,7 @@
     @if ($cells !== [])
         <x-filament::section :heading="'Kolom di '.$fileName">
             <div class="ir-cols">
-                @foreach (['awb' => 'Nomor resi', 'name' => 'Nama penerima', 'phone' => 'HP penerima', 'courier' => 'Kurir (boleh kosong, bawaan JNE)'] as $field => $label)
+                @foreach (['awb' => 'Nomor resi', 'name' => 'Nama penerima', 'phone' => 'HP penerima', 'courier' => 'Kurir (boleh kosong bila ada di order Everpro)'] as $field => $label)
                     <label style="display:grid;gap:.25rem;font-size:.85rem">
                         <span>{{ $label }}</span>
                         <select class="ir-select" wire:model.live="columns.{{ $field }}">
@@ -42,9 +43,12 @@
                     <label><input type="checkbox" wire:model="notify"> Kirim nomor resi ke pembeli sekarang</label>
                     <label><input type="checkbox" wire:model="closeDelivered"> Paket yang sudah diterima: pindahkan lead ke Selesai (tanpa pesan)</label>
                 </div>
+                @if ($everproNote)
+                    <div style="color:#b45309;font-size:.85rem;margin-bottom:.5rem">⚠ {{ $everproNote }}</div>
+                @endif
                 <div style="overflow-x:auto">
                     <table class="ir-table">
-                        <thead><tr><th>Baris</th><th>Resi</th><th class="ir-hide-sm">Penerima</th><th>Status</th><th>Lead</th></tr></thead>
+                        <thead><tr><th>Baris</th><th>Resi</th><th class="ir-hide-sm">Penerima</th><th>Status</th><th>Lead</th><th>Bayar</th></tr></thead>
                         <tbody>
                             @foreach ($matches as $i => $m)
                                 <tr wire:key="ir-{{ $i }}">
@@ -56,13 +60,29 @@
                                         @if (in_array($m['status'], ['tidak_valid', 'sudah_terhubung'], true))
                                             <span style="color:var(--gray-500)">Dilewati</span>
                                         @else
-                                            <select class="ir-select" wire:model="choices.{{ $i }}">
+                                            <select class="ir-select" wire:model.live="choices.{{ $i }}">
                                                 <option value="">Lewati</option>
                                                 @foreach ($m['options'] as $id => $label)
                                                     <option value="{{ $id }}">{{ $label }}</option>
                                                 @endforeach
                                             </select>
                                         @endif
+                                    </td>
+                                    <td>
+                                        @unless (in_array($m['status'], ['tidak_valid', 'sudah_terhubung'], true))
+                                            <select class="ir-select" style="min-width:8rem" wire:model.live="payments.{{ $i }}">
+                                                <option value="">Pilih cara bayar</option>
+                                                <option value="cod">COD</option>
+                                                <option value="transfer">Transfer</option>
+                                            </select>
+                                            @if (($payments[$i] ?? '') === 'cod')
+                                                <input type="number" min="1" class="ir-select" style="min-width:8rem;margin-top:.25rem" placeholder="Total COD (Rp)" wire:model.blur="codTotals.{{ $i }}">
+                                            @endif
+                                            <div style="color:var(--gray-500);font-size:.75rem">{{ $this->paymentSource($i) }}</div>
+                                            @foreach ($this->rowWarnings($i) as $warning)
+                                                <div style="color:#b45309;font-size:.75rem">⚠ {{ $warning }}</div>
+                                            @endforeach
+                                        @endunless
                                     </td>
                                 </tr>
                             @endforeach

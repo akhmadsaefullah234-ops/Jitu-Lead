@@ -43,6 +43,7 @@ use App\Shipping\Carriers\ShipmentStatus;
 use App\Shipping\Shipments\AutoShipments;
 use App\Shipping\Shipments\LabelSheet;
 use App\Shipping\Shipments\LabelStore;
+use App\Shipping\Shipments\LinkPayment;
 use App\Shipping\Shipments\ProviderLocations;
 use App\Shipping\Shipments\ResiImport;
 use App\Shipping\Shipments\Shipments;
@@ -1075,8 +1076,14 @@ class EverproShippingTest extends TestCase
         $this->assertArrayNotHasKey(0, array_filter($matches[2]['options'], fn ($label) => str_contains($label, 'Orang Lain')), 'Another agency\'s lead is never offered.');
         $this->assertSame([(string) $rina->id, '', '', ''], $page->get('choices'));
 
-        // The agent picks Budi's second order and skips the rest.
-        $page->set('choices.1', (string) $budi2->id)->call('save')->assertNotified('2 resi terhubung');
+        // The agent picks Budi's second order and skips the rest. Budi's way of paying is unknown: it must be picked.
+        $this->assertSame(['cod', '', '', ''], $page->get('payments'), 'Rina pays COD (lead); nothing is assumed for the others.');
+        $page->set('choices.1', (string) $budi2->id);
+        $this->assertSame('', $page->get('payments.1'));
+        $page->set('payments.1', 'transfer')->call('save')->assertNotified('2 resi terhubung');
+        $this->assertTrue($this->inShop(fn () => Shipment::query()->where('awb', 'JNE8800000001')->value('is_cod')));
+        $this->assertSame(310000, $this->inShop(fn () => (int) Shipment::query()->where('awb', 'JNE8800000001')->value('cod_amount')), 'Items + shipping from the lead.');
+        $this->assertFalse($this->inShop(fn () => Shipment::query()->where('awb', 'JNE8800000002')->value('is_cod')));
 
         $this->assertSame('JNE8800000001', $rina->fresh()->tracking_number);
         $this->assertSame('JNE8800000002', $budi2->fresh()->tracking_number);
@@ -1087,6 +1094,193 @@ class EverproShippingTest extends TestCase
 
         // Read again, the saved rows show as already linked.
         $this->assertSame([ResiImport::LINKED, ResiImport::LINKED], array_slice(array_column($page->get('matches'), 'status'), 0, 2));
+    }
+
+    // ---- Way of paying of a linked number (Prompt T) -----------------------------------------------------------
+
+    /** An order made by hand in the Everpro app, as GET /shipment/v1/orders lists it. */
+    private static function handOrder(string $awb, array $extra = []): array
+    {
+        return self::trdOrder($extra + ['shipment_order_no' => 'TRD2026110577001', 'client_order_no' => 'TRD2026110577001', 'awb_number' => $awb,
+            'courier_detail' => 'JNE Reguler', 'is_cod' => true, 'total_cod' => 314795, 'cod_fee' => 4795]);
+    }
+
+    private function linkWith(Lead $lead, string $awb, ?string $courier = null, ?bool $cod = null, ?int $amount = null): array
+    {
+        return $this->inShop(fn () => app(Shipments::class)->link($lead, $awb, $courier, $this->adminOf($this->shop), false, true, $cod, $amount));
+    }
+
+    public function test_a_cod_lead_linked_by_hand_is_cod_with_the_total_and_courier_of_the_everpro_order(): void
+    {
+        $this->configure();
+        $lead = $this->packed();
+        $this->remoteOrders = [self::handOrder('JNE7700119900')];
+        $before = count($this->sent());
+
+        [$shipment] = $this->linkWith($lead, 'JNE7700119900');
+
+        $this->assertTrue($shipment->is_cod);
+        $this->assertSame(314795, (int) $shipment->cod_amount, 'The COD total Everpro collects, not the lead\'s.');
+        $this->assertSame('JNE Reguler', $shipment->courier, 'From the Everpro order, never a silent "JNE".');
+        $this->assertSame(10000, (int) $shipment->charged);
+        $this->assertSame(['TRD2026110577001', 4795, LinkPayment::EVERPRO], [$shipment->provider_order_no, $shipment->cod_fee, data_get($shipment->request, 'payment_source')]);
+        $this->assertSame(['cod', null], [$lead->fresh()->payment_type, $lead->fresh()->deal_value], 'The lead is not changed.');
+        $note = $this->inShop(fn () => $lead->activities()->where('body', 'like', 'Resi JNE7700119900%')->value('body'));
+        $this->assertStringContainsString('Cara bayar: COD Rp314.795 (data order Everpro)', $note);
+        $this->assertStringContainsString('Total COD di Everpro Rp314.795, total pesanan di lead Rp310.000', $note);
+        $this->assertSame($before, count($this->sent()));
+    }
+
+    public function test_without_everpro_data_the_lead_gives_the_way_of_paying_and_nothing_is_assumed(): void
+    {
+        $this->configure();
+        $cod = $this->packed('6281234567890');
+        $transfer = $this->order('transfer', '6281234567891', ['paid_at' => now()]);
+        $blank = $this->order('cod', '6281234567892', ['payment_type' => null]);
+
+        [$a] = $this->linkWith($cod, 'JNE7700119901', 'JNE');
+        $this->assertSame([true, 310000, LinkPayment::LEAD], [$a->is_cod, (int) $a->cod_amount, data_get($a->request, 'payment_source')], 'Items 2 × 150.000 + shipping 10.000.');
+
+        [$b] = $this->linkWith($transfer, 'JNE7700119902', 'JNE');
+        $this->assertSame([false, null], [$b->is_cod, $b->cod_amount]);
+
+        // Unknown way of paying, no courier, a COD without total: refused, never guessed.
+        $this->assertThrows(fn () => $this->linkWith($blank, 'JNE7700119903', 'JNE'), CarrierException::class, 'Cara bayar resi JNE7700119903 belum diketahui');
+        $this->assertThrows(fn () => $this->linkWith($cod->replicate()->forceFill(['courier' => null]), 'JNE7700119904'), CarrierException::class, 'Kurir resi JNE7700119904 belum diisi');
+        $this->assertThrows(fn () => $this->linkWith($blank, 'JNE7700119905', 'JNE', true, 0), CarrierException::class, 'Total COD resi JNE7700119905 harus lebih dari Rp0');
+        $this->assertSame(0, $this->inShop(fn () => Shipment::query()->where('lead_id', $blank->id)->count()));
+
+        // Chosen by the person: kept, the source says so.
+        [$c] = $this->linkWith($blank, 'JNE7700119906', 'JNE', true, 250000);
+        $this->assertSame([true, 250000, LinkPayment::PERSON], [$c->is_cod, (int) $c->cod_amount, data_get($c->request, 'payment_source')]);
+        $this->assertNull($blank->fresh()->payment_type, 'The lead\'s way of paying is not filled in silently.');
+    }
+
+    public function test_the_link_form_starts_from_everpro_or_the_lead_warns_on_differences_and_requires_a_way_of_paying(): void
+    {
+        $this->configure();
+        $this->actingInTenant($this->adminOf($this->shop), $this->shop);
+        $blank = $this->order('cod', '6281234567892', ['payment_type' => null, 'courier' => null]);
+
+        // Blank way of paying: the agent has to pick; the courier is not "JNE" by itself.
+        Livewire::test(EditLead::class, ['record' => $blank->getRouteKey()])->mountAction('linkShipment')
+            ->assertSchemaStateSet(['payment' => null, 'courier' => null], 'mountedActionSchema0')
+            ->fillForm(['awb' => 'JNE7700119910'], 'mountedActionSchema0')->callMountedAction()
+            ->assertHasActionErrors(['payment' => 'required', 'courier' => 'required']);
+        $this->assertNull($this->inShop(fn () => Shipment::latestFor($blank)));
+
+        // A COD lead: the form starts with COD and the lead's total.
+        $lead = $this->packed('6281234567890');
+        Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->mountAction('linkShipment')
+            ->assertSchemaStateSet(['payment' => 'cod', 'cod_amount' => 310000, 'courier' => 'JNE REG'], 'mountedActionSchema0');
+
+        // Typing a number Everpro knows as a transfer order: Everpro's data fills the form, the difference is shown.
+        $this->remoteOrders = [self::handOrder('JNE7700119911', ['is_cod' => false, 'total_cod' => 0, 'cod_fee' => 0, 'courier_detail' => 'SiCepat Reguler'])];
+        $page = Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->mountAction('linkShipment')
+            ->fillForm(['awb' => 'JNE7700119911'], 'mountedActionSchema0')
+            ->assertSchemaStateSet(['payment' => 'transfer', 'courier' => 'SiCepat Reguler'], 'mountedActionSchema0');
+        $page->callMountedAction()->assertHasActionErrors(['checked' => 'accepted']);
+        $page->fillForm(['checked' => true], 'mountedActionSchema0')->callMountedAction()->assertHasNoActionErrors()->assertNotified('Resi terhubung');
+
+        $shipment = $this->inShop(fn () => Shipment::latestFor($lead));
+        $this->assertSame([false, null, 'SiCepat Reguler', LinkPayment::EVERPRO], [$shipment->is_cod, $shipment->cod_amount, $shipment->courier, data_get($shipment->request, 'payment_source')]);
+        $this->assertSame('cod', $lead->fresh()->payment_type, 'Data lead tidak diubah diam-diam.');
+
+        // COD needs a total above Rp0.
+        $other = $this->packed('6281234567893');
+        Livewire::test(EditLead::class, ['record' => $other->getRouteKey()])
+            ->callAction('linkShipment', ['awb' => 'JNE7700119912', 'payment' => 'cod', 'cod_amount' => 0])
+            ->assertHasActionErrors(['cod_amount' => 'min']);
+    }
+
+    public function test_a_tracking_number_that_belongs_to_another_courier_is_warned_about(): void
+    {
+        $lead = $this->inShop(fn () => new Lead(['payment_type' => 'cod']));
+
+        $this->assertSame(['Resi SPXID064512345678 biasanya milik Shopee Express, tetapi kurirnya JNE. Periksa kurirnya.'],
+            LinkPayment::warnings($lead, null, true, null, 'JNE', 'spxid064512345678'));
+        $this->assertSame([], LinkPayment::warnings($lead, null, true, null, 'SPX Standard', 'SPXID064512345678'));
+        $this->assertSame([], LinkPayment::warnings($lead, null, true, null, 'JNE REG', '001798295816'), 'A number with no telling shape is never questioned.');
+        $this->assertSame('J&T', LinkPayment::awbBrand('JX3935126318'));
+    }
+
+    /** A parcel linked before this change: "manual", no payment kept, so it says Transfer. */
+    private function oldLink(Lead $lead, string $awb, string $courier = 'JNE'): Shipment
+    {
+        return $this->inShop(fn () => Shipment::query()->forceCreate(['lead_id' => $lead->id, 'provider' => 'everpro', 'source' => Shipment::MANUAL, 'sequence' => 1,
+            'client_order_no' => 'MAN-'.$this->shop->id.'-'.$lead->id.'-1', 'awb' => $awb, 'courier' => $courier, 'state' => Shipment::SHIPPED,
+            'status' => ShipmentStatus::IN_TRANSIT, 'awb_notified_at' => now(), 'linked_at' => now(), 'request' => ['by' => 1]]));
+    }
+
+    public function test_the_fill_command_checks_first_then_fills_old_links_without_any_message_stage_or_event(): void
+    {
+        $this->configure();
+        $fromEverpro = $this->packed('6281234567890', ['name' => 'Ani Everpro']);
+        $fromLead = $this->packed('6281234567891', ['name' => 'Budi Lead']);
+        $transfer = $this->order('transfer', '6281234567892', ['name' => 'Cici Transfer']);
+        $unknown = $this->order('cod', '6281234567893', ['name' => 'Dedi Kosong', 'payment_type' => null]);
+        $shopee = $this->packed('6281234567894', ['name' => 'Eka Shopee']);
+        $this->remoteOrders = [self::handOrder('JNE7700119920', ['courier_detail' => 'SiCepat Reguler'])];
+        $rows = [
+            'everpro' => $this->oldLink($fromEverpro, 'JNE7700119920'),
+            'lead' => $this->oldLink($fromLead, 'JNE7700119921'),
+            'transfer' => $this->oldLink($transfer, 'JNE7700119922'),
+            'unknown' => $this->oldLink($unknown, 'JNE7700119923'),
+            'shopee' => $this->oldLink($shopee, 'SPXID064512345678'),
+        ];
+        $stages = $this->inShop(fn () => Lead::query()->pluck('stage_id', 'id')->all());
+        $before = count($this->sent());
+        $calls = count(Http::recorded());
+
+        $this->artisan('shipping:fill-linked-payment')
+            ->expectsOutputToContain("#{$rows['everpro']->id} JNE7700119920: Transfer → COD Rp314.795, kurir JNE → SiCepat Reguler (data order Everpro).")
+            ->expectsOutputToContain("#{$rows['lead']->id} JNE7700119921: Transfer → COD Rp310.000 (data lead).")
+            ->expectsOutputToContain("#{$rows['transfer']->id} JNE7700119922: tetap Transfer (data lead).")
+            ->expectsOutputToContain("#{$rows['unknown']->id} JNE7700119923: dilewati, tidak ada di daftar order Everpro dan cara bayar lead kosong (tetap Transfer).")
+            ->expectsOutputToContain('Periksa kurir: resi ini biasanya Shopee Express, tercatat JNE.')
+            ->expectsOutputToContain('Mode periksa, tidak ada yang diubah (tambahkan --apply untuk menyimpan): 3 diubah, 1 sudah benar, 1 dilewati tanpa sumber.')
+            ->assertSuccessful();
+        $this->assertSame([false, false], [$rows['everpro']->fresh()->is_cod, $rows['lead']->fresh()->is_cod], 'A check changes nothing.');
+
+        $this->artisan('shipping:fill-linked-payment', ['--apply' => true])->assertSuccessful();
+
+        $this->assertSame([true, 314795, 'SiCepat Reguler'], [$rows['everpro']->fresh()->is_cod, (int) $rows['everpro']->fresh()->cod_amount, $rows['everpro']->fresh()->courier]);
+        $this->assertSame([true, 310000], [$rows['lead']->fresh()->is_cod, (int) $rows['lead']->fresh()->cod_amount]);
+        $this->assertSame([false, null], [$rows['transfer']->fresh()->is_cod, $rows['transfer']->fresh()->cod_amount]);
+        $this->assertSame([false, null, null], [$rows['unknown']->fresh()->is_cod, $rows['unknown']->fresh()->cod_amount, data_get($rows['unknown']->fresh()->request, 'payment_source')], 'Left alone.');
+        $this->assertSame('JNE', $rows['shopee']->fresh()->courier, 'No source for the courier: only reported.');
+        $this->assertSame($before, count($this->sent()), 'No message to anyone.');
+        $this->assertSame($stages, $this->inShop(fn () => Lead::query()->pluck('stage_id', 'id')->all()), 'No stage changes.');
+        $this->assertSame([], collect(Http::recorded())->slice($calls)->map(fn ($pair) => $pair[0]->url())->reject(fn ($u) => str_contains($u, 'everpro.id'))->values()->all(), 'Only Everpro\'s order list is read: nothing to Meta, WhatsApp or anyone.');
+        $this->assertSame('JNE REG', $fromEverpro->fresh()->courier, 'The lead stays as it is.');
+        $this->assertStringContainsString('diisi ulang dari data order Everpro: Transfer → COD Rp314.795', $this->inShop(fn () => $fromEverpro->activities()->latest('id')->value('body')));
+
+        // Filled rows are not looked at again.
+        $this->artisan('shipping:fill-linked-payment')->expectsOutputToContain('0 diubah, 0 sudah benar, 1 dilewati tanpa sumber.')->assertSuccessful();
+    }
+
+    public function test_an_admin_corrects_the_way_of_paying_of_a_linked_parcel_without_a_message(): void
+    {
+        $this->configure();
+        $lead = $this->packed();
+        $shipment = $this->oldLink($lead, 'JNE7700119930');
+        $before = count($this->sent());
+        $agent = User::factory()->create();
+        $this->shop->users()->attach($agent, ['role' => Role::Agent->value]);
+        $this->inShop(fn () => $lead->forceFill(['owner_id' => $agent->id])->save());
+
+        $this->actingInTenant($agent, $this->shop);
+        Livewire::test(ListShipments::class)->set('activeTab', 'transit')->assertTableActionHidden('correctPayment', $shipment);
+
+        $this->actingInTenant($this->adminOf($this->shop), $this->shop);
+        Livewire::test(ListShipments::class)->set('activeTab', 'transit')
+            ->callTableAction('correctPayment', $shipment, data: ['payment' => 'cod', 'cod_amount' => 0])->assertHasTableActionErrors(['cod_amount' => 'min']);
+        Livewire::test(ListShipments::class)->set('activeTab', 'transit')
+            ->callTableAction('correctPayment', $shipment, data: ['payment' => 'cod', 'cod_amount' => 312000])->assertNotified('Cara bayar diubah');
+
+        $this->assertSame([true, 312000, LinkPayment::PERSON], [$shipment->fresh()->is_cod, (int) $shipment->fresh()->cod_amount, data_get($shipment->fresh()->request, 'payment_source')]);
+        $this->assertSame($before, count($this->sent()));
+        $this->assertStringContainsString('dikoreksi oleh', $this->inShop(fn () => $lead->activities()->latest('id')->value('body')));
     }
 
     public function test_an_xlsx_export_is_read_too(): void
@@ -1343,6 +1537,7 @@ class EverproShippingTest extends TestCase
 
         $fixed = $broken['TRD2026110508728']->fresh();
         $this->assertSame(['JO0330735222', 'TRD2026110508728', 'J&T Express EZ', null, 0], [$fixed->awb, $fixed->provider_order_no, $fixed->courier, $fixed->untrackable_at, $fixed->track_failures]);
+        $this->assertSame([true, 144000], [$fixed->is_cod, (int) $fixed->cod_amount], 'The way of paying of the Everpro order comes along.');
         $this->assertSame('JO0330735222', $fixed->lead->tracking_number);
         $this->assertSame('6329732600175284', $broken['TRD2026110508509']->fresh()->lead->tracking_number);
         $this->assertSame('TRD2026110500000', $broken['TRD2026110500000']->fresh()->awb, 'Unknown: left for a person.');

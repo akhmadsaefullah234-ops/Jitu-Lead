@@ -3,6 +3,7 @@
 namespace App\Filament\Support;
 
 use App\Automation\RetailStages;
+use App\Enums\Role;
 use App\Leads\AddressCheck;
 use App\Leads\ChatShippingDetails;
 use App\Models\Lead;
@@ -12,6 +13,7 @@ use App\Shipping\Carriers\CarrierLocation;
 use App\Shipping\Carriers\Carriers;
 use App\Shipping\Shipments\AutoShipments;
 use App\Shipping\Shipments\LabelSheet;
+use App\Shipping\Shipments\LinkPayment;
 use App\Shipping\Shipments\ParcelFollowUps;
 use App\Shipping\Shipments\ProviderLocations;
 use App\Shipping\Shipments\ShipmentDraft;
@@ -21,6 +23,7 @@ use Closure;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
 use Filament\Forms\Components\Checkbox;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -502,18 +505,45 @@ class ShipmentActions
     /**
      * "Hubungkan resi": a tracking number made outside JITU LEAD (the provider's own app) for this lead, tracked from
      * now on. The buyer gets the number only when asked for; statuses from before the link are never sent.
+     * Way of paying, COD total and courier start from the provider's order with that number (read when the number
+     * is typed), else from the lead; the agent can correct them, and is warned where they disagree (LinkPayment).
      *
      * @param  Closure(): ?Lead  $lead
      */
     public static function link(Closure $lead, string $name = 'linkShipment'): Action
     {
+        $everpro = fn (Get $get) => is_array($e = json_decode((string) $get('everpro'), true)) ? $e : null;
+        $warnings = fn (Get $get) => ($l = $lead()) === null ? [] : LinkPayment::warnings($l, $everpro($get), match ($get('payment')) {
+            'cod' => true, 'transfer' => false, default => null,
+        }, is_numeric($get('cod_amount')) ? (int) $get('cod_amount') : null, $get('courier'), (string) $get('awb'));
+
         return Action::make($name)->label('Hubungkan resi')->icon(Heroicon::OutlinedLink)->color('gray')
             ->visible(fn () => self::available() && ($l = $lead()) !== null && ! $l->trashed() && blank(Shipment::latestFor($l)?->awb))
             ->modalHeading('Hubungkan resi yang sudah ada')
             ->modalDescription('Untuk resi yang dibuat di luar JITU LEAD, mis. di aplikasi Everpro. Resi ikut dilacak; pembeli hanya mendapat pesan untuk perubahan status setelah ini.')
             ->modalSubmitActionLabel('Hubungkan')
+            ->fillForm(function () use ($lead) {
+                $start = LinkPayment::suggest($lead(), null);
+
+                return ['payment' => match ($start['cod']) {
+                    true => 'cod', false => 'transfer', default => null,
+                }, 'cod_amount' => $start['total'], 'courier' => $start['courier'], 'notify' => false, 'close_delivered' => true];
+            })
             ->schema([
-                TextInput::make('awb')->label('Nomor resi')->required()->maxLength(40)
+                TextInput::make('awb')->label('Nomor resi')->required()->maxLength(40)->live(onBlur: true)
+                    ->afterStateUpdated(function (?string $state, Set $set) {
+                        // The provider's order with this number, when it has one: its way of paying, total and courier win.
+                        [$remote, $why] = filled($state) && Shipments::awbProblem(Shipments::normalizeAwb($state)) === null ? app(Shipments::class)->linkedOrder($state) : [null, null];
+                        $found = LinkPayment::fromRemote($remote);
+                        $set('everpro', $found === null ? null : json_encode($found));
+                        $set('everpro_note', $why);
+
+                        if ($found !== null) {
+                            $set('payment', $found['cod'] ? 'cod' : 'transfer');
+                            $set('cod_amount', $found['total']);
+                            $found['courier'] !== null ? $set('courier', $found['courier']) : null;
+                        }
+                    })
                     ->rule(fn () => function (string $attribute, $value, Closure $fail) use ($lead) {
                         $awb = Shipments::normalizeAwb($value);
 
@@ -523,15 +553,40 @@ class ShipmentActions
                             $fail('Resi ini sudah dipakai lead lain ('.$other->name.').');
                         }
                     }),
-                TextInput::make('courier')->label('Kurir')->default('JNE')->required()->maxLength(60)->datalist(['JNE', 'J&T', 'SiCepat', 'AnterAja', 'Ninja', 'ID Express', 'SAP', 'Lion Parcel', 'POS']),
+                Hidden::make('everpro'),
+                Hidden::make('everpro_note'),
+                TextInput::make('courier')->label('Kurir')->required()->maxLength(60)->live(onBlur: true)
+                    ->datalist(['JNE', 'J&T', 'SiCepat', 'AnterAja', 'Ninja', 'ID Express', 'SAP', 'Lion Parcel', 'POS', 'Shopee Express'])
+                    ->validationMessages(['required' => 'Pilih atau ketik kurirnya. Kurir tidak diisi otomatis.'])
+                    ->helperText(fn (Get $get) => ($e = $everpro($get)) !== null && $e['courier'] !== null ? 'Dari order Everpro '.$e['order'].'.' : null),
+                Radio::make('payment')->label('Cara bayar')->options(['cod' => 'COD (bayar di tempat)', 'transfer' => 'Transfer (sudah lunas)'])->inline()->required()->live()
+                    ->validationMessages(['required' => 'Pilih cara bayar: COD atau Transfer.'])
+                    ->helperText(fn (Get $get) => match (true) {
+                        ($e = $everpro($get)) !== null => 'Terisi dari order Everpro '.$e['order'].'. Ubah bila salah.',
+                        filled($get('everpro_note')) => $get('everpro_note'),
+                        LinkPayment::leadCod($lead()) !== null => 'Terisi dari lead'.(filled($get('awb')) ? ' (resi tidak ada di daftar order Everpro)' : '').'. Ubah bila salah.',
+                        default => 'Cara bayar lead ini belum diketahui. Pilih sesuai pesanan di Everpro.',
+                    }),
+                TextInput::make('cod_amount')->label('Total COD')->prefix('Rp')->numeric()->integer()->minValue(1)->live(onBlur: true)
+                    ->visible(fn (Get $get) => $get('payment') === 'cod')->required(fn (Get $get) => $get('payment') === 'cod')
+                    ->validationMessages(['required' => 'Isi total yang ditagih kurir (lebih dari Rp0).', 'min' => 'Total COD harus lebih dari Rp0.'])
+                    ->helperText('Uang yang ditagih kurir ke pembeli.'),
+                Text::make(fn (Get $get) => ($w = $warnings($get)) === [] ? null
+                    : new HtmlString(implode('', array_map(fn ($line) => '<div style="color:var(--warning-700)">⚠ '.e($line).'</div>', $w))))->columnSpanFull(),
+                Checkbox::make('checked')->label('Saya sudah memeriksa perbedaan di atas')
+                    ->visible(fn (Get $get) => $warnings($get) !== [])->accepted(fn (Get $get) => $warnings($get) !== [])
+                    ->validationMessages(['accepted' => 'Periksa peringatan di atas, lalu centang.']),
                 Toggle::make('notify')->label('Kirim nomor resi ke pembeli sekarang')->default(false)
                     ->helperText('Biasanya CS sudah mengirim resi manual. Bila mati, pembeli tidak dikirimi pesan resi.'),
                 Toggle::make('close_delivered')->label('Bila paket sudah diterima, pindahkan lead ke Selesai')->default(true)
                     ->helperText('Tanpa pesan ke pembeli.'),
             ])
             ->action(function (array $data) use ($lead) {
+                $cod = $data['payment'] === 'cod';
+
                 try {
-                    [, $said] = app(Shipments::class)->link($lead(), $data['awb'], $data['courier'], auth()->user(), (bool) $data['notify'], (bool) $data['close_delivered']);
+                    [, $said] = app(Shipments::class)->link($lead(), $data['awb'], $data['courier'], auth()->user(), (bool) $data['notify'], (bool) $data['close_delivered'],
+                        $cod, $cod ? (int) $data['cod_amount'] : null);
                 } catch (CarrierException $e) {
                     Notification::make()->title('Resi belum terhubung')->body($e->getMessage())->danger()->send();
 
@@ -539,6 +594,49 @@ class ShipmentActions
                 }
 
                 Notification::make()->title('Resi terhubung')->body($said)->{str_contains($said, 'belum') ? 'warning' : 'success'}()->send();
+            });
+    }
+
+    /**
+     * "Ubah cara bayar" (admin, Pengiriman): corrects the way of paying and COD total of a parcel linked by hand.
+     * Only the parcel changes: no message, no stage, the lead stays as it is.
+     */
+    public static function correctPayment(string $name = 'correctPayment'): Action
+    {
+        return Action::make($name)->label('Ubah cara bayar')->icon(Heroicon::OutlinedBanknotes)->color('gray')
+            ->visible(fn (Shipment $record) => self::available() && $record->manual() && app(CurrentTenant::class)->roleOf(auth()->user()) === Role::Admin)
+            ->modalHeading(fn (Shipment $record) => 'Ubah cara bayar resi '.$record->awb)
+            ->modalDescription('Untuk resi yang dihubungkan manual. Hanya kiriman ini yang diubah: tidak ada pesan ke pembeli, tahap dan data lead tetap.')
+            ->modalSubmitActionLabel('Simpan')
+            ->fillForm(fn (Shipment $record) => ['payment' => $record->is_cod ? 'cod' : 'transfer', 'cod_amount' => $record->cod_amount])
+            ->schema(fn (Shipment $record) => [
+                Text::make(function () use ($record) {
+                    try {
+                        $known = app(Shipments::class)->linkedPaymentFor($record, 4);
+                    } catch (CarrierException $e) {
+                        $known = ['reason' => 'daftar order Everpro tidak bisa dibaca sekarang'];
+                    }
+
+                    return isset($known['reason']) ? 'Data pembanding: '.$known['reason'].'.'
+                        : 'Menurut '.LinkPayment::SOURCES[$known['source']].': '.LinkPayment::label($known['cod'], $known['total']).'.';
+                }),
+                Radio::make('payment')->label('Cara bayar')->options(['cod' => 'COD (bayar di tempat)', 'transfer' => 'Transfer (sudah lunas)'])->inline()->required()->live(),
+                TextInput::make('cod_amount')->label('Total COD')->prefix('Rp')->numeric()->integer()->minValue(1)
+                    ->visible(fn (Get $get) => $get('payment') === 'cod')->required(fn (Get $get) => $get('payment') === 'cod')
+                    ->validationMessages(['min' => 'Total COD harus lebih dari Rp0.']),
+            ])
+            ->action(function (Shipment $record, array $data) {
+                $cod = $data['payment'] === 'cod';
+
+                try {
+                    app(Shipments::class)->correctPayment($record, $cod, $cod ? (int) $data['cod_amount'] : null, auth()->user());
+                } catch (CarrierException $e) {
+                    Notification::make()->title('Cara bayar belum diubah')->body($e->getMessage())->danger()->send();
+
+                    return;
+                }
+
+                Notification::make()->title('Cara bayar diubah')->body(LinkPayment::label($cod, $cod ? (int) $data['cod_amount'] : null).'. Tanpa pesan ke pembeli.')->success()->send();
             });
     }
 
