@@ -195,8 +195,10 @@ class ShopTools
         }
 
         if (($input['status'] ?? null) === 'draft') {
-            if ($problem = self::orderProblem($input)) {
-                return ['status' => 'data_belum_lengkap', 'pesan' => $problem];
+            if ($problem = self::orderProblem($input, $this->lead)) {
+                // "bagian": the one part of the address still asked (App\Ai\OrderConfirmation::problem).
+                return array_filter(['status' => 'data_belum_lengkap', 'pesan' => $problem,
+                    'bagian' => in_array($problem, [self::ASK_RT_RW, self::ASK_LANDMARK], true) ? self::addressGap((string) $input['alamat'], self::addressParts($this->lead, (string) $input['alamat'])) : null]);
             }
 
             // A closed order is not drafted again (nor written over).
@@ -282,9 +284,10 @@ class ShopTools
 
     /**
      * What is still missing before a draft order may be written: the buyer's name, the colour or
-     * size and quantity of every item, and an address with RT/RW (or, without one, a house number or landmark).
+     * size and quantity of every item, and an address with RT/RW (or, without one, a house number or landmark). An
+     * address the lead holds from the order form is judged by its parts (see addressParts()).
      */
-    public static function orderProblem(array $input): ?string
+    public static function orderProblem(array $input, ?Lead $lead = null): ?string
     {
         if (blank($input['nama'] ?? null)) {
             return 'Tanyakan nama penerima.';
@@ -296,25 +299,78 @@ class ShopTools
             }
         }
 
-        return self::addressProblem((string) ($input['alamat'] ?? ''));
+        $address = (string) ($input['alamat'] ?? '');
+
+        return self::addressProblem($address, self::addressParts($lead, $address));
     }
+
+    /** Told to the model when the address lacks only its RT/RW (or, without one, a house number or landmark). */
+    public const ASK_RT_RW = 'Alamat kirim belum ada RT/RW. Tanyakan HANYA bagian itu, jangan meminta ulang seluruh alamat (jalan, kelurahan, kecamatan, kota sudah ada), mis. "RT/RW-nya berapa kak? Kalau tidak ada RT/RW, boleh nomor rumah atau patokannya."';
+
+    /** Told to the model when an address without RT/RW lacks its house number or landmark. */
+    public const ASK_LANDMARK = 'Alamat kirim tanpa RT/RW belum ada nomor rumah atau patokan. Tanyakan HANYA bagian itu, jangan meminta ulang seluruh alamat, mis. "Nomor rumah atau patokan rumahnya apa kak?"';
 
     /**
      * An address with RT/RW is enough (house number and landmark are optional). A dusun address without one (or with
-     * RT/RW 0/000) needs a house number or a landmark ("dekat masjid") to reach the door; any other address is asked
-     * for its RT/RW. See App\Leads\AddressCheck.
+     * RT/RW 0/000, or a house number typed in the form's RT/RW box) needs a house number or a landmark ("dekat masjid")
+     * to reach the door; any other address is asked for its RT/RW. With the parts of the order form's address the
+     * rule is the one of the lead list and resi otomatis (App\Leads\AddressCheck::leadNeedsLandmark).
      */
-    public static function addressProblem(string $address): ?string
+    public static function addressProblem(string $address, array $parts = []): ?string
     {
+        return match (self::addressGap($address, $parts)) {
+            'rt_rw' => self::ASK_RT_RW,
+            'landmark' => self::ASK_LANDMARK,
+            default => null,
+        };
+    }
+
+    /** @return ?string the part of an address still missing: "rt_rw" (RT/RW, else a house number or landmark), "landmark", or null */
+    public static function addressGap(string $address, array $parts = []): ?string
+    {
+        if ($parts !== []) {
+            if (! AddressCheck::leadNeedsLandmark($address, $parts)) {
+                return null;
+            }
+
+            return filled($parts['dusun'] ?? null) || AddressCheck::textHasDusun($address) ? 'landmark' : 'rt_rw';
+        }
+
         if (AddressCheck::textHasRtRw($address)) {
             return null;
         }
 
-        if (AddressCheck::textHasDusun($address) || preg_match(AddressCheck::RT_RW_PATTERN, $address)) {
-            return AddressCheck::textHasLandmark($address) ? null : 'Tanyakan nomor rumah atau patokan alamat kirim (alamat tanpa RT/RW).';
+        // A dusun, an RT/RW of zeros, or the form's RT/RW box holding something else ("RT/RW No 31").
+        if (AddressCheck::textHasDusun($address) || preg_match(AddressCheck::RT_RW_PATTERN, $address) || preg_match(AddressCheck::RT_RW_LABELLED, $address)) {
+            return AddressCheck::textHasLandmark($address) ? null : (AddressCheck::textHasDusun($address) ? 'landmark' : 'rt_rw');
         }
 
-        return 'Tanyakan RT/RW alamat kirim. Bila tidak ada RT/RW, tanyakan dusun/kampung dan nomor rumah atau patokan.';
+        return 'rt_rw';
+    }
+
+    /**
+     * The parts of the lead's address (from the order form or the chat) when the order is sent to that address: the
+     * same text, or one that keeps its RT/RW box and kelurahan. Empty for another address.
+     */
+    public static function addressParts(?Lead $lead, string $address): array
+    {
+        $parts = array_diff_key((array) ($lead?->shipping_address_parts ?? []), ['codes' => 1]);
+
+        if ($parts === [] || trim($address) === '') {
+            return [];
+        }
+
+        $flat = fn (?string $text) => trim((string) preg_replace('/[^\p{L}\p{N}]+/u', ' ', mb_strtolower((string) $text)));
+        $given = $flat($address);
+        $held = $flat($lead->shipping_address);
+
+        if ($held !== '' && (str_contains($given, $held) || str_contains($held, $given))) {
+            return $parts;
+        }
+
+        $kept = array_filter([$parts['rt_rw'] ?? null, $parts['kelurahan'] ?? null], fn ($v) => is_scalar($v) && trim((string) $v) !== '');
+
+        return $kept !== [] && array_filter($kept, fn ($v) => ! str_contains($given, $flat((string) $v))) === [] && filled($parts['rt_rw'] ?? null) ? $parts : [];
     }
 
     /** Drops the orders of an answer that was not used, before the model is asked again. */

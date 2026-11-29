@@ -28,6 +28,11 @@ class OrderConfirmation
         .ShopTools::RECORD.' lagi dan jangan menyerahkan ke admin karena pesan ini. Rangkum pesanannya singkat (produk, varian, jumlah, alamat, ongkir dan total dari hasil cek ongkir), '
         .'lalu minta pembeli membalas OK/SESUAI bila sudah benar dan memilih cara bayar: transfer atau COD.';
 
+    /** Told to the model when the form's order cannot be drafted yet because one part of the address is missing. */
+    public const FORM_GAP_NOTE = 'PESANAN DARI FORMULIR BELUM DICATAT karena satu bagian alamat kurang (pesan terakhir adalah pesan pembuka dari formulir): %s '
+        .'Dalam satu pesan: rangkum pesanannya singkat (produk, varian, jumlah, alamat, ongkir dan total dari hasil cek ongkir), tanyakan bagian alamat itu saja, '
+        .'dan minta pembeli memilih cara bayar: transfer atau COD. Jangan menyerahkan ke admin karena pesan ini.';
+
     /** How long a summary waits for its "ok". */
     private const WITHIN_HOURS = 72;
 
@@ -106,10 +111,12 @@ class OrderConfirmation
 
     /**
      * The draft order of the message a form opens the chat with, written from what the form saved (never left to
-     * the model), and the summary sent when the model cannot write one. Null when the form left something out or
-     * the shipping cannot be priced: the model (or a person) asks as usual.
+     * the model), and the summary sent when the model cannot write one, with the note for the model. When the address
+     * lacks only its RT/RW (or a house number or landmark) nothing is drafted, and the summary asks that part with the
+     * way of paying. Null when the form left something else out or the shipping cannot be priced: the model (or a
+     * person) asks as usual.
      *
-     * @return array{0: array{name: string, input: array, result: array}, 1: string, 2: LeadQuote}|null
+     * @return array{0: ?array{name: string, input: array, result: array}, 1: string, 2: LeadQuote, 3: string}|null
      */
     public static function fromForm(Tenant $tenant, Lead $lead, ShopTools $shop, ?ProductContext $products = null): ?array
     {
@@ -126,23 +133,41 @@ class OrderConfirmation
             + (ClosedOrder::closed($lead) ? ['pesanan_baru' => true] : []);
         $result = $shop->run(ShopTools::RECORD, $input);
         $shop->forget();
+        // The address lacks one part (its RT/RW, or a house number or landmark): nothing is drafted, and the first
+        // message asks that part only, with the way of paying.
+        $gap = ($result['status'] ?? null) === 'data_belum_lengkap' ? (self::problem($result) ?? []) : [];
 
-        if (($result['status'] ?? null) !== 'draft_tercatat') {
+        if (($result['status'] ?? null) !== 'draft_tercatat' && ($gap === [] || array_diff($gap, self::ADDRESS_PARTS) !== [])) {
             return null;
         }
 
         $names = Property::query()->whereIn('id', array_column($input['items'], 'product_id'))->pluck('name', 'id');
         $lines = array_map(fn (array $i) => '- '.trim(($names[$i['product_id'] ?? 0] ?? $i['produk'] ?? 'Produk').' '.($i['varian'] ?? '')).' x '.(int) ($i['jumlah'] ?? 1), $input['items']);
-        $fallback = implode("\n", [
-            'Halo kak '.$input['nama'].', terima kasih 🙏 Pesanan sudah kami catat sebagai draft:',
+        $fallback = implode("\n", array_filter([
+            'Halo kak '.$input['nama'].', terima kasih 🙏 '.($gap === [] ? 'Pesanan sudah kami catat sebagai draft:' : 'Rincian pesanannya:'),
             ...$lines,
             'Dikirim ke: '.$input['alamat'],
             'Ongkir '.$option->courier.': '.ShippingQuote::rupiah($option->price),
             'Total: '.ShippingQuote::rupiah($subtotal + $option->price),
-            'Mohon balas OK/SESUAI bila sudah benar, dan pilih cara bayar: transfer atau COD ya kak.',
-        ]);
+            $gap === [] ? 'Mohon balas OK/SESUAI bila sudah benar, dan pilih cara bayar: transfer atau COD ya kak.'
+                : self::askPart($gap).' Lalu bayarnya mau transfer atau COD (bayar di tempat) ya kak?',
+        ]));
 
-        return [['name' => ShopTools::RECORD, 'input' => $input, 'result' => $result], $fallback, $quote];
+        if ($gap !== []) {
+            return [null, $fallback, $quote, sprintf(self::FORM_GAP_NOTE, (string) $result['pesan'])];
+        }
+
+        return [['name' => ShopTools::RECORD, 'input' => $input, 'result' => $result], $fallback, $quote, self::DRAFT_NOTE];
+    }
+
+    /** The parts of an address the buyer may be asked for alone (App\Ai\ShopTools::addressGap). */
+    public const ADDRESS_PARTS = ['RT/RW', 'nomor rumah atau patokan'];
+
+    /** The question for the one missing part of an address. */
+    public static function askPart(array $missing): string
+    {
+        return in_array('RT/RW', $missing, true) ? 'RT/RW-nya berapa kak? Kalau tidak ada RT/RW, boleh nomor rumah atau patokannya.'
+            : 'Nomor rumah atau patokan rumahnya apa kak?';
     }
 
     /** catat_pesanan input from the order the AI drafted, else what the lead holds, and the summary text. */
@@ -195,7 +220,9 @@ class OrderConfirmation
     public static function missingNote(array $missing): string
     {
         return 'Pembeli menyetujui ringkasan pesanan, tetapi '.implode(' dan ', $missing).' belum diketahui. Tanyakan itu dalam satu pesan singkat'
-            .(in_array('cara bayar', $missing, true) ? ' (cara bayar: transfer atau COD)' : '').'. Jangan mencatat pesanan dulu dan jangan menyerahkan ke admin.';
+            .(in_array('cara bayar', $missing, true) ? ' (cara bayar: transfer atau COD)' : '')
+            .(array_intersect($missing, self::ADDRESS_PARTS) !== [] ? '. Tanyakan hanya bagian alamat itu; bagian alamat lain sudah ada, jangan meminta ulang seluruh alamat' : '')
+            .'. Jangan mencatat pesanan dulu dan jangan menyerahkan ke admin.';
     }
 
     /** What is sent when the model cannot write the reply: the order is never left unanswered. */
@@ -213,6 +240,7 @@ class OrderConfirmation
             in_array('kurir', $missing, true) ? 'Mau pakai kurir apa'.($couriers !== [] ? ' ('.implode(' atau ', $couriers).')' : '').'?' : null,
             in_array('cara bayar', $missing, true) ? 'Bayarnya mau transfer atau COD (bayar di tempat)?' : null,
             in_array('alamat kirim', $missing, true) ? 'Boleh dikirim alamat lengkapnya (jalan, nomor rumah, RT/RW, kelurahan, kecamatan, kota)?' : null,
+            array_intersect($missing, self::ADDRESS_PARTS) !== [] ? self::askPart($missing) : null,
             in_array('produk', $missing, true) ? 'Produk dan jumlahnya yang mana ya kak?' : null,
         ]));
     }
@@ -220,9 +248,18 @@ class OrderConfirmation
     /** What the buyer still has to give when recording failed, in words; null when a person must take over. */
     public static function problem(array $result): ?array
     {
+        // Only the RT/RW, or the house number or landmark, is missing: that part is asked, never the whole address.
+        $part = match ($result['bagian'] ?? null) {
+            'rt_rw' => ['RT/RW'],
+            'landmark' => ['nomor rumah atau patokan'],
+            default => null,
+        };
+
         return match ($result['status'] ?? null) {
             'kurir_belum_dipilih' => ['kurir'],
-            'alamat_belum_lengkap', 'tujuan_belum_jelas' => ['alamat kirim'],
+            'alamat_belum_lengkap' => $part ?? ['alamat kirim'],
+            'data_belum_lengkap' => $part,
+            'tujuan_belum_jelas' => ['alamat kirim'],
             default => null,
         };
     }
