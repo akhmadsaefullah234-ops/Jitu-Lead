@@ -9,6 +9,7 @@ use App\Ai\AnswerMemory;
 use App\Ai\AnthropicClient;
 use App\Ai\AutoGate;
 use App\Ai\BuyerFacts;
+use App\Ai\CodCheck;
 use App\Ai\ConversationHistory;
 use App\Ai\ConversationMemory;
 use App\Ai\DigitalTools;
@@ -41,6 +42,7 @@ use App\Models\AiDraft;
 use App\Models\Lead;
 use App\Models\MediaAsset;
 use App\Models\Property;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Models\WaConversation;
 use App\Models\WaMessage;
@@ -267,12 +269,53 @@ class GenerateAiReply
         $confirmed = null;
         $fallback = null;
 
-        if ($retail && $shop !== null && $lead !== null && ReplySignals::confirmation($text) && ($pending = OrderConfirmation::pending($tenant, $lead, $inbound))) {
+        // "Konfirmasi ulang sebelum closing COD" (Mode AI, off unless turned on): a COD order is recorded only after
+        // the buyer's OK to the system's order check (App\Ai\CodCheck). Transfer orders are not touched.
+        $codCheck = $retail && $shop !== null && $lead !== null && CodCheck::applies($tenant);
+        $codWaiting = null;
+        $verdict = 'none';
+        // The check a COD reply gets when the model fails, so the buyer still hears it from the system.
+        $codFallback = null;
+
+        if ($codCheck) {
+            // Moving to transfer drops the waiting check; the transfer flow goes on as it always did.
+            if (CodCheck::pending($lead) !== null && CodCheck::choosesTransfer($text)) {
+                CodCheck::cancel($lead, 'pembeli memilih transfer');
+            }
+
+            $codWaiting = CodCheck::pending($lead);
+            $shop->holdCod($codWaiting !== null);
+            $verdict = CodCheck::verdict($lead, $inbound, $text);
+
+            // An OK that may answer something sent after the check (a reply to a question): the check goes out again, short.
+            if ($verdict === 'resend') {
+                return $this->sendCodCheck($inbound, $mode, $tenant, $lead, CodCheck::order($codWaiting), true);
+            }
+
+            $order = $verdict === 'none' && ! CodCheck::choosesTransfer($text) && preg_match('/\bcod\b|bayar\s*di\s*tempat/iu', $text)
+                ? OrderConfirmation::summaryOrder($tenant, $lead, $inbound) : null;
+
+            if ($order !== null && array_diff($order[1], ['cara bayar']) === []) {
+                // A reply that only picks COD ("Cod", "COD ok", "sesuai, COD"): the check, never the order, with no model needed.
+                if (CodCheck::choosesCod($text)) {
+                    return $this->sendCodCheck($inbound, $mode, $tenant, $lead, ['pembayaran' => 'cod'] + $order[0]);
+                }
+
+                $codFallback = ['pembayaran' => 'cod'] + $order[0];
+            }
+        }
+
+        if ($retail && $shop !== null && $lead !== null && $verdict !== 'model' && ($verdict === 'approved' || ReplySignals::confirmation($text)) && ($pending = OrderConfirmation::pending($tenant, $lead, $inbound))) {
             $missing = $pending->missing;
             $result = null;
 
+            // COD with the check on: an OK to the first summary is not the OK to the check, which goes out now.
+            if ($pending->checkFirst && $missing === []) {
+                return $this->sendCodCheck($inbound, $mode, $tenant, $lead, $pending->input, $codWaiting !== null);
+            }
+
             if ($missing === []) {
-                $result = $shop->run(ShopTools::RECORD, $pending->input);
+                $result = $shop->run(ShopTools::RECORD, $pending->input, $pending->checked);
                 $shop->forget();
 
                 if (ShopTools::needsAdmin([['result' => $result]])) {
@@ -331,6 +374,10 @@ class GenerateAiReply
 
         if ($ack) {
             $notes[] = self::ACK_NOTE;
+        }
+
+        if ($codWaiting !== null && $confirmed === null) {
+            $notes[] = CodCheck::WAITING_NOTE;
         }
 
         if ($handedOff !== []) {
@@ -402,6 +449,11 @@ class GenerateAiReply
                     continue;
                 }
 
+                // A buyer who chose COD still gets the system's order check.
+                if ($codFallback !== null) {
+                    return $this->sendCodCheck($inbound, $mode, $tenant, $lead, $codFallback);
+                }
+
                 return $this->aiFailed($inbound, $e);
             }
 
@@ -427,6 +479,13 @@ class GenerateAiReply
             if ($answer === '' && $trace['stop_reason'] === 'end_turn' && $property !== null && trim($trace['tool_text']) !== ''
                 && $trace['tools'] !== [] && collect($trace['tools'])->every(fn (string $t) => $t === PropertyTools::NEEDS)) {
                 $answer = trim($trace['tool_text']);
+            }
+
+            // The model asked for a COD order, or changed one whose check waits: the system's check goes out instead of
+            // the model's words (a short answer to a question may stay in front of it). Nothing is recorded yet.
+            if ($confirmed === null && ($held = $shop?->checks() ?? []) !== []) {
+                return $this->sendCodCheck($inbound, $mode, $tenant, $lead, $held[array_key_last($held)], false, self::checkPreface($answer),
+                    array_map(self::orderAction(...), $shop->orders()), true);
             }
 
             if (ReplySignals::silent($calls) && $ack) {
@@ -483,6 +542,10 @@ class GenerateAiReply
 
                     continue;
                 }
+            }
+
+            if ($answer === '' && $codFallback !== null) {
+                return $this->sendCodCheck($inbound, $mode, $tenant, $lead, $codFallback, apiCall: true);
             }
 
             if ($answer === '' || ReplySignals::saysHandoff($answer)) {
@@ -630,6 +693,11 @@ class GenerateAiReply
             }
         }
 
+        // A COD check waits for its OK: the answer (to a question in the middle) ends with a short reminder.
+        if ($codWaiting !== null && $confirmed === null && ! preg_match('/\bOK\b.{0,40}\bSESUAI\b/iu', $answer)) {
+            $answer .= "\n\n".CodCheck::REMINDER;
+        }
+
         $answer = mb_substr($answer, 0, SendWhatsAppMessage::MAX_LENGTH);
 
         if ($tenant->industry()->key === 'properti') {
@@ -652,6 +720,56 @@ class GenerateAiReply
         }
 
         return $draft;
+    }
+
+    /**
+     * The system's order check for a COD order (App\Ai\CodCheck), sent (or drafted) instead of the model's words, with
+     * the order kept for the buyer's OK. A "konfirmasi admin" zone goes to a person without a check; a missing courier
+     * or address is asked for; anything else that keeps the check from being built goes to a person.
+     */
+    private function sendCodCheck(WaMessage $inbound, AiMode $mode, Tenant $tenant, Lead $lead, array $input, bool $short = false, ?string $preface = null, array $actions = [], bool $apiCall = false): ?AiDraft
+    {
+        $composed = CodCheck::compose($tenant, $lead, $input);
+
+        if ($composed['status'] !== 'ok') {
+            if (ShopTools::needsAdmin([['result' => $composed['result']]])) {
+                return $this->shippingToAdmin($inbound, $mode, [['result' => $composed['result']]]);
+            }
+
+            if (($missing = OrderConfirmation::problem($composed['result'])) !== null && $missing !== []) {
+                $reply = OrderConfirmation::fallback(null, 'cod', $missing, $tenant);
+
+                return $mode === AiMode::Draft
+                    ? $this->draft($inbound, $reply, AiDraft::PENDING, null, $apiCall, [], $actions)
+                    : $this->sendAutomatically($inbound, $reply, [], $actions, $apiCall);
+            }
+
+            return $this->handoffTo($inbound, 'Pembeli memilih COD, tetapi pesan konfirmasi pesanan tidak bisa disusun otomatis: '.($composed['result']['pesan'] ?? $composed['status']), $apiCall);
+        }
+
+        $body = mb_substr(trim(($preface !== null ? $preface."\n\n" : '').($short ? $composed['short'] : $composed['text'])), 0, SendWhatsAppMessage::MAX_LENGTH);
+        $actions = [...$actions, CodCheck::action($composed)];
+
+        return $mode === AiMode::Draft
+            ? $this->draft($inbound, $body, AiDraft::PENDING, null, $apiCall, [], $actions)
+            : $this->sendAutomatically($inbound, $body, [], $actions, $apiCall);
+    }
+
+    /**
+     * What of the model's answer may go in front of the system's COD check: a short answer to a question, never a
+     * summary, an amount, a claim that the order is recorded or paid, internal text or an attachment line.
+     */
+    private static function checkPreface(string $answer): ?string
+    {
+        $answer = trim($answer);
+
+        if ($answer === '' || mb_strlen($answer) > 600 || ReplySignals::internal($answer) || ReplySignals::saysHandoff($answer) || OrderConfirmation::summarises($answer)
+            || ShopTools::claimsPaymentReceived($answer) || ShopTools::amounts($answer) !== [] || str_contains($answer, 'LAMPIRAN')
+            || preg_match('/\b(?:catat|dicatat|tercatat|proses|diproses|kemas|dikemas|dikirim|ongkir|total|konfirmasi|rincian|ringkasan)\b/iu', $answer)) {
+            return null;
+        }
+
+        return $answer;
     }
 
     /** What the AI is told when its answer carries the agency's welcome brochure and price list. */
@@ -828,6 +946,17 @@ class GenerateAiReply
         return 'Konfirmasi jadwal survei'.(filled($lead?->name) ? ' '.$lead->name : '').': '.(new PropertyClientFacts($lead, $timezone))->when($at).', di '.$location.'.';
     }
 
+    /** True when the answer sends a COD check or closes the COD order of one, for a shop with the check on. */
+    private static function codOrderStep(array $actions): bool
+    {
+        if (! CodCheck::applies(app(CurrentTenant::class)->get())) {
+            return false;
+        }
+
+        return collect($actions)->contains(fn (array $a) => ($a['type'] ?? null) === CodCheck::ACTION
+            || (($a['type'] ?? null) === 'order' && ($a['input']['status'] ?? null) === 'konfirmasi' && ($a['input']['pembayaran'] ?? null) === 'cod'));
+    }
+
     /** @param  array{name: string, input: array, result: array}  $call */
     private static function orderAction(array $call): array
     {
@@ -959,7 +1088,11 @@ class GenerateAiReply
         $recent = AiDraft::query()->where('conversation_id', $conversation->getKey())
             ->where('status', AiDraft::SENT)->where('created_at', '>=', now()->subHour())->count();
 
-        if ($recent >= self::MAX_AUTO_PER_HOUR) {
+        // The COD check and the reply that closes its order are never stopped halfway by the hourly limit (28-11:
+        // one order chat reached it), within a few more replies.
+        $limit = self::MAX_AUTO_PER_HOUR + (self::codOrderStep($actions) ? CodCheck::EXTRA_PER_HOUR : 0);
+
+        if ($recent >= $limit) {
             return $this->draft($inbound, $answer, AiDraft::PENDING, 'Batas balasan otomatis per jam tercapai', $apiCall, $assetIds, $actions);
         }
 
@@ -1043,6 +1176,12 @@ class GenerateAiReply
                     report($e);
                     $actions[$i]['outcome'] = ['ok' => false, 'pesan' => $e->getMessage()];
                 }
+            }
+
+            // The COD check went out: the lead now waits for the buyer's OK to it (App\Ai\CodCheck).
+            if (($action['type'] ?? null) === CodCheck::ACTION && ! ($action['applied'] ?? false)) {
+                $actions[$i]['applied'] = true;
+                $actions[$i]['outcome'] = CodCheck::apply($lead->refresh(), $action);
             }
 
             if (($action['type'] ?? null) === 'order' && ! ($action['applied'] ?? false)) {

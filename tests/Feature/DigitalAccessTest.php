@@ -142,7 +142,7 @@ class DigitalAccessTest extends TestCase
 
     private function sent(): array
     {
-        return $this->in(fn () => WaMessage::query()->where('direction', 'out')->pluck('body')->all());
+        return $this->in(fn () => WaMessage::query()->where('direction', 'out')->orderBy('id')->pluck('body')->all());
     }
 
     /** A CS agent who owns the lead. */

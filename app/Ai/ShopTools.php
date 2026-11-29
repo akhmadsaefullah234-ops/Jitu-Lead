@@ -46,6 +46,15 @@ class ShopTools
     /** @var list<array{name: string, input: array, result: array}> */
     private array $orders = [];
 
+    /** "Konfirmasi ulang sebelum closing COD" is on (App\Ai\CodCheck): a COD order is held for the system's check. */
+    private bool $holdsCod = false;
+
+    /** A COD check already waits for its OK: a changed draft order gets a new check too. */
+    private bool $codWaiting = false;
+
+    /** @var list<array> the COD orders held in this answer, for the system's check (catat_pesanan input) */
+    private array $checks = [];
+
     /** What the buyer wrote in this chat, when known: a courier is priced only when the buyer asked for it. */
     private ?string $buyerText = null;
 
@@ -61,6 +70,22 @@ class ShopTools
     public function buyerSaid(string $text): void
     {
         $this->buyerText = $text;
+    }
+
+    /**
+     * Turns the COD check on for this chat (App\Ai\CodCheck): catat_pesanan never records a COD order then, it holds it
+     * for the system's check; only the buyer's OK to that check records it (run with $checked).
+     */
+    public function holdCod(bool $waiting = false): void
+    {
+        $this->holdsCod = true;
+        $this->codWaiting = $waiting;
+    }
+
+    /** @return list<array> the COD orders held in this answer, newest last */
+    public function checks(): array
+    {
+        return $this->checks;
     }
 
     /** @return list<array{name: string, description: string, input_schema: array}> */
@@ -121,9 +146,10 @@ class ShopTools
 
     /**
      * Runs one tool call. catat_pesanan is checked (priced again, courier and address present) but not written
-     * yet: it is kept in orders() for the caller. Must run inside the tenant.
+     * yet: it is kept in orders() for the caller. With the COD check on, a COD order is not even kept: it is held in
+     * checks() for the system's check, unless $checked (the buyer's OK to that check). Must run inside the tenant.
      */
-    public function run(string $name, array $input): array
+    public function run(string $name, array $input, bool $checked = false): array
     {
         $courier = filled($input['kurir'] ?? null) ? trim((string) $input['kurir']) : null;
 
@@ -155,6 +181,13 @@ class ShopTools
 
             $result = ['status' => 'draft_tercatat', 'pesan' => 'Data pesanan dicatat. Rangkum pesanannya dengan kurir '.($quote->options[0]->courier ?? 'utama toko')
                 .' lalu minta pembeli konfirmasi dan pilih cara bayar (transfer atau COD). Jangan menanyakan kurir.'];
+
+            // A COD order changed while its check waits: the details are written and the check goes out again.
+            if ($this->holdsCod && $this->codWaiting) {
+                $result['pesan'] = 'Data pesanan dicatat. '.CodCheck::HELD_RESULT;
+                $this->checks[] = ['pembayaran' => 'cod'] + $input;
+            }
+
             $this->orders[] = ['name' => $name, 'input' => $input, 'result' => $result];
 
             return $result;
@@ -169,6 +202,15 @@ class ShopTools
 
         if (blank($input['alamat'] ?? null)) {
             return ['status' => 'alamat_belum_lengkap', 'pesan' => 'Tanyakan alamat kirim lengkap.'];
+        }
+
+        // The way of paying as RecordOrder reads it: what the model passed, else what the lead already holds.
+        $payment = in_array($input['pembayaran'] ?? null, self::PAYMENTS, true) ? $input['pembayaran'] : $this->lead?->payment_type;
+
+        if ($this->holdsCod && ! $checked && $payment === 'cod') {
+            $this->checks[] = ['pembayaran' => 'cod'] + $input;
+
+            return ['status' => 'menunggu_konfirmasi_cod', 'pesan' => CodCheck::HELD_RESULT];
         }
 
         $total = $quote->subtotal() !== null ? $quote->subtotal() + $option->price : null;
@@ -233,6 +275,7 @@ class ShopTools
     public function forget(): void
     {
         $this->orders = [];
+        $this->checks = [];
     }
 
     /** @return list<array{name: string, input: array, result: array}> the orders the AI recorded in this answer */
@@ -263,6 +306,7 @@ class ShopTools
             'Setelah pembeli memastikan pesanan dan cara bayar, panggil '.self::RECORD.' dengan status konfirmasi dan pembayaran transfer atau cod, lalu sampaikan total dari hasil tool. Untuk transfer minta pembeli membayar; untuk COD sampaikan pesanan segera dikemas.',
             'Jangan pernah menyatakan pembayaran sudah diterima, sudah masuk, atau lunas. Bila pembeli mengirim atau menyebut bukti transfer, katakan admin akan mengeceknya dulu.',
             PaymentInstructions::applies($this->tenant) ? self::SYSTEM_SENDS_RULE : null,
+            $this->holdsCod ? CodCheck::RULE : null,
             'Saat memakai tool, kamu boleh menulis satu kalimat singkat dulu. Bila tidak ada tool yang cocok untuk permintaan pembeli, katakan begitu, jangan menebak. Jangan menulis tag XML atau tag sistem apa pun di jawaban.',
             $settings->origin() ? 'Barang dikirim dari '.$settings->origin().'.' : null,
             $products !== '' ? "PRODUK (id | nama | harga | berat):\n".$products : null,

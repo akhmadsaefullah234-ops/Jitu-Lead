@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Ai\AiSettings;
 use App\Ai\AnthropicClient;
 use App\Ai\AutoGate;
 use App\Enums\Role;
@@ -65,6 +66,37 @@ class AiModes extends Page implements HasTable
                     Notification::make()->title('AI membalas otomatis')->body($count.' nomor dinaikkan ke Auto.')->success()->send();
                 }),
         ];
+    }
+
+    /** "Konfirmasi ulang sebelum closing COD" is offered to shops only (App\Ai\CodCheck). */
+    public function offersCodCheck(): bool
+    {
+        return app(CurrentTenant::class)->get()?->industry()->key === 'retail';
+    }
+
+    public function codCheckOn(): bool
+    {
+        return AiSettings::of(app(CurrentTenant::class)->get())->codCheck();
+    }
+
+    /** The switch for this agency only: the other agencies keep their own choice (off unless they turn it on). */
+    public function codCheckAction(): Action
+    {
+        return Action::make('codCheck')
+            ->label(fn () => $this->codCheckOn() ? 'Matikan' : 'Nyalakan')
+            ->color(fn () => $this->codCheckOn() ? 'gray' : 'primary')
+            ->visible(fn () => $this->offersCodCheck())
+            ->requiresConfirmation()
+            ->modalHeading(fn () => $this->codCheckOn() ? 'Matikan konfirmasi ulang COD?' : 'Nyalakan konfirmasi ulang sebelum closing COD?')
+            ->modalDescription(fn () => $this->codCheckOn()
+                ? 'AI kembali mencatat pesanan COD begitu pembeli memilih COD atau membalas OK atas rincian, seperti sebelumnya.'
+                : 'Setelah pembeli memilih COD, sistem mengirim pesan konfirmasi pesanan (rincian, alamat, total). Pesanan baru dicatat, lead pindah tahap, dan event Purchase terkirim setelah pembeli membalas OK atau SESUAI atas pesan itu. Pesanan transfer tidak berubah.')
+            ->action(function () {
+                $tenant = app(CurrentTenant::class)->get();
+                $on = ! AiSettings::of($tenant)->codCheck();
+                $tenant->forceFill(['ai_settings' => array_merge((array) $tenant->ai_settings, ['cod_check' => $on])])->save();
+                Notification::make()->title($on ? 'Konfirmasi ulang COD dinyalakan' : 'Konfirmasi ulang COD dimatikan')->success()->send();
+            });
     }
 
     /** Why Auto is not offered yet, for the page; null once it is. */

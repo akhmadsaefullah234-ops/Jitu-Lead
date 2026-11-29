@@ -37,7 +37,7 @@ final class AiSettings
     ];
 
     /** Kept as they are when the settings form is saved: they are switched by their own buttons. */
-    public const KEPT = ['playbook', 'auto_gate', 'auto_eval'];
+    public const KEPT = ['playbook', 'auto_gate', 'auto_eval', 'cod_check'];
 
     /**
      * What a NEW property agency starts with (IndustryTemplate::fill): WhatsApp format, the guard with the suggested
@@ -154,6 +154,16 @@ final class AiSettings
     public function autoEval(): bool
     {
         return (bool) ($this->values['auto_eval'] ?? false);
+    }
+
+    /**
+     * "Konfirmasi ulang sebelum closing COD" (Mode AI, shops only, App\Ai\CodCheck): a COD order the AI closes is
+     * recorded only after the system's order check got the buyer's OK. Off for every agency unless its admin turns it
+     * on; no template, seeder or migration sets it.
+     */
+    public function codCheck(): bool
+    {
+        return ($this->values['cod_check'] ?? false) === true;
     }
 
     public function autoGate(): bool
