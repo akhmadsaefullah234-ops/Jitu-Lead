@@ -27,7 +27,13 @@ With it on, a COD order needs two replies from the buyer. Transfer orders are no
    out (sent automatically, or sent by an agent from the Draf suggestion), the lead gets the activity
    `order_check_sent` with the message id and the order it shows.
 3. Only an OK/SESUAI (`ReplySignals::confirmation`, also "ok COD") written after that message, with the check being
-   the last thing the chat sent, records the order (`CodCheck::verdict` = approved). Then the lead moves, the
+   the last thing the chat sent, records the order (`CodCheck::verdict` = approved). Since 29-11-2026 (Prompt R)
+   `CodCheck::agrees` also takes any mix, in any order, of the yes words with `AGREE_EXTRA` (kirim, proses, lanjutkan,
+   ditunggu, aman, "di kirim/di proses/di tunggu"), greetings, `FILLERS` (paketnya, segera, silahkan, sdh, COD...),
+   emoji and punctuation, up to 12 words ("ok siap kak sudah sesuai, silahkan di proses ya min"). A "?", a number, a
+   `BLOCKERS` word (jangan, belum, nanti, besok, tapi, ganti, alamat, foto, rekening, resi...) or any unknown word makes
+   it no OK: the model reads it and the check keeps waiting. Only a waiting check uses these words; `ReplySignals` is
+   unchanged for every other flow. Then the lead moves, the
    automatic waybill and the Purchase event follow as before.
 
 The guard is in code, not only in the prompt:

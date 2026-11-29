@@ -122,14 +122,56 @@ final class CodCheck
         return $lastOut === $sentId ? 'approved' : 'resend';
     }
 
-    /** An OK/SESUAI (ReplySignals::confirmation), also with the way of paying beside it ("ok COD", "sesuai, cod"). */
+    /** Words of a waiting COD check's OK on top of ReplySignals' yes words ("kirim aja", "silahkan di proses"). */
+    public const AGREE_EXTRA = ['kirim', 'dikirim', 'kirimkan', 'proses', 'diproses', 'lanjutkan', 'ditunggu', 'aman'];
+
+    /** Words that may sit around them: greetings, "COD", and the usual fillers ("paketnya", "segera", "mohon"). */
+    public const FILLERS = ['cod', 'bayar', 'tempat', 'di', 'paket', 'paketnya', 'pesanan', 'pesanannya', 'segera', 'langsung', 'silakan', 'silahkan',
+        'mohon', 'tolong', 'sdh', 'sudah', 'udah', 'kakak', 'agan', 'om', 'bos', 'bro', 'sist'];
+
+    /**
+     * Words that make the whole reply no OK: a no or a delay, a question, a day or time, a change, or another request
+     * ("kirim foto", "kirim rekening"). Some of them are acknowledgement words elsewhere ("nanti", "sebentar").
+     */
+    public const BLOCKERS = ['jangan', 'ga', 'gak', 'gk', 'nggak', 'ngga', 'enggak', 'engga', 'tidak', 'tdk', 'belum', 'blm', 'nanti', 'ntar', 'tunggu', 'dulu',
+        'sebentar', 'bentar', 'batal', 'cancel', 'pending', 'tahan', 'kapan', 'berapa', 'brp', 'gimana', 'bagaimana', 'apakah', 'apa', 'bisakah', 'kah',
+        'tanggal', 'tgl', 'besok', 'lusa', 'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu', 'minggu', 'jam', 'gajian', 'tapi', 'tp', 'ganti', 'ubah',
+        'salah', 'warna', 'alamat', 'jumlah', 'tambah', 'kurang', 'foto', 'gambar', 'video', 'rekening', 'resi', 'bukti'];
+
+    /** Words, at most, of an OK to a waiting check ("ok siap kak sudah sesuai, silahkan di proses ya min"). */
+    public const MAX_AGREE_WORDS = 12;
+
+    /**
+     * The buyer's OK to a waiting COD check, used only by verdict(): ReplySignals::confirmation, or any mix, in any
+     * order, of its yes words, AGREE_EXTRA, greetings, FILLERS, emoji and punctuation, with at least one yes word and
+     * at most MAX_AGREE_WORDS words. A question mark, a number, a BLOCKERS word or any word not on these lists makes it
+     * no OK: the model reads it and the check keeps waiting. ReplySignals itself, for every other flow, is unchanged.
+     */
     public static function agrees(string $text): bool
     {
         if (ReplySignals::confirmation($text)) {
             return true;
         }
 
-        return self::choosesCod($text) && ReplySignals::confirmation((string) preg_replace(self::COD_WORDS, ' ', $text));
+        $text = mb_strtolower(trim($text));
+
+        if ($text === '' || str_contains($text, '?') || preg_match('/\d/u', $text)) {
+            return false;
+        }
+
+        // "di tunggu", "di kirim", "di proses" as one word, so "tunggu" alone (or "tunggu dulu") still blocks.
+        $text = (string) preg_replace('/\bdi\s+(tunggu|kirim|proses)/u', 'di$1', $text);
+        $squeeze = fn (string $w) => (string) preg_replace('/(\p{L})\1+$/u', '$1', $w);
+        $words = array_map($squeeze, preg_split('/[^\p{L}]+/u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: []);
+
+        if ($words === [] || count($words) > self::MAX_AGREE_WORDS || array_intersect($words, self::BLOCKERS) !== []) {
+            return false;
+        }
+
+        $agree = array_map($squeeze, [...ReplySignals::AGREE_WORDS, ...self::AGREE_EXTRA]);
+        $known = array_map($squeeze, [...ReplySignals::ACK_WORDS, ...$agree, ...self::FILLERS]);
+
+        return array_diff($words, $known) === [] && array_intersect($words, $agree) !== [];
     }
 
     /** The order the waiting check shows (catat_pesanan input, status konfirmasi, COD). */

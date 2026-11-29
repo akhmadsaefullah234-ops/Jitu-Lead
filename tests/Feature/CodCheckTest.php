@@ -408,6 +408,78 @@ class CodCheckTest extends TestCase
         $this->assertSame(0, $this->recorded($lead));
     }
 
+    // ---- Prompt R: more words count as the OK to a waiting check --------------------------------------------
+
+    public function test_the_ok_words_of_a_waiting_check(): void
+    {
+        $yes = ['kirim', 'kirim aja', 'dikirim ya', 'ya kirim', 'ok kirim', 'baik kirim', 'proses', 'oke proses', 'silahkan di proses', 'silakan di proses',
+            'lanjutkan', 'ditunggu', 'di tunggu', 'di kirim', 'di proses', 'prosess', 'kirimkan', 'diproses', 'siap kak ditunggu', 'baik kak aman', 'aman',
+            'sdh sesuai', 'ok sdh sesuai', 'segera kirim', 'kirim kak', 'cod, proses ya gan', 'kirimm', 'okee', 'di tunggu kakak',
+            'ok siap kirim kak', 'ya sudah sesuai, proses aja ya min', 'baik lanjutkan kirim gan 🙏', 'kirim ok', 'siap, ditunggu paketnya',
+            // More than five words (ReplySignals::acknowledgement stops at five).
+            'ok siap kak sudah sesuai, silahkan di proses ya min', 'mohon segera dikirim paketnya ya kak, sudah sesuai', 'ok COD', 'Sesuai', '👍'];
+        $no = ['kirim foto dulu', 'kirim besok ya', 'proses tapi warnanya hitam', 'jangan dikirim', 'Baik kirim meki', 'kirim tanggal 2', 'kirim gambar',
+            'kirim rekening', 'kirim resi', 'tunggu dulu', 'nanti aja ya', 'ok sebentar', 'batal', 'cancel kak', 'pending dulu', 'tahan dulu', 'kirim kapan',
+            'proses?', 'ga jadi', 'gak usah', 'tdk jadi', 'belum', 'blm sesuai', 'ntar ya', 'kirim senin', 'kirim jam 5', 'habis gajian kirim', 'ganti alamat',
+            'ubah jumlah', 'salah warna', 'tambah 1', 'kurang 1', 'apakah bisa dikirim', 'bisa kah dikirim hari ini', 'terima kasih', 'sebentar ya kak',
+            'ok siap kak sudah sesuai silahkan di proses ya min langsung kirim ditunggu paketnya kak', // 13 words
+        ];
+
+        foreach ($yes as $reply) {
+            $this->assertTrue(CodCheck::agrees($reply), $reply);
+        }
+
+        foreach ($no as $reply) {
+            $this->assertFalse(CodCheck::agrees($reply), $reply);
+        }
+
+        // Every other flow keeps ReplySignals as it is.
+        foreach (['kirim aja', 'silahkan di proses', 'ok siap kak sudah sesuai, silahkan di proses ya min'] as $reply) {
+            $this->assertFalse(ReplySignals::confirmation($reply), $reply);
+        }
+    }
+
+    public function test_kirim_aja_to_the_check_records_the_order_and_an_unclear_word_waits(): void
+    {
+        $this->switchOn();
+        $lead = $this->rincian();
+        $this->says('Cod');
+
+        // "Baik kirim meki": a word the rules do not know goes to the model, and the check keeps waiting.
+        $this->ai = [$this->text('Siap kak.')];
+        $this->says('Baik kirim meki');
+        $this->assertSame(0, $this->recorded($lead));
+        $this->assertNotNull($this->inShop(fn () => CodCheck::pending($lead->fresh())));
+
+        // Its answer came after the check: the OK now gets the short check again, then counts.
+        $this->says('kirim aja kak');
+        $this->assertSame(0, $this->recorded($lead));
+        $this->assertStringEndsWith(CodCheck::CLOSING, $this->last());
+
+        $this->says('ok siap kak sudah sesuai, silahkan di proses ya min');
+        $this->assertSame(1, $this->recorded($lead));
+        $this->assertSame('Dikemas & dikirim', $this->stageOf($lead));
+    }
+
+    public function test_the_extra_words_record_nothing_without_a_waiting_check_or_with_the_switch_off(): void
+    {
+        // Switch on, no check sent yet: "kirim aja" to the first summary is no OK (the model answers, nothing is recorded).
+        $this->switchOn();
+        $lead = $this->buyer(['payment_type' => 'cod', 'courier' => 'JNE REG']);
+        $this->summary($lead, 'Ringkasan pesanan: Kaos Lari Hitam x2, ongkir JNE REG Rp 62.000, total Rp 240.000, bayar di tempat (COD). Sudah sesuai kak?');
+        $this->ai = [$this->text('Baik kak.')];
+        $this->says('kirim aja');
+        $this->assertSame(0, $this->recorded($lead));
+        $this->assertSame(0, $this->activities($lead, CodCheck::SENT));
+
+        // Switch off: as before, "silahkan di proses" is no yes either.
+        $this->shop->forceFill(['ai_settings' => array_merge((array) $this->shop->ai_settings, ['cod_check' => false])])->save();
+        $this->summary($lead, 'Ringkasan pesanan: Kaos Lari Hitam x2, ongkir JNE REG Rp 62.000, total Rp 240.000, bayar di tempat (COD). Sudah sesuai kak?');
+        $this->ai = [$this->text('Baik kak.')];
+        $this->says('silahkan di proses');
+        $this->assertSame(0, $this->recorded($lead));
+    }
+
     // ---- Transfer ---------------------------------------------------------------------------------------------
 
     public function test_transfer_is_exactly_as_before_with_no_extra_message(): void
