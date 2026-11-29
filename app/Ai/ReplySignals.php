@@ -18,7 +18,7 @@ class ReplySignals
     public const HANDOFF_WORD = 'HANDOFF';
 
     /** Words a short acknowledgement is made of (after lowercasing; punctuation and emoji removed). */
-    private const ACK_WORDS = [
+    public const ACK_WORDS = [
         'ok', 'oke', 'okey', 'okay', 'okee', 'oce', 'okeh', 'okok', 'k', 'sip', 'siap', 'ya', 'iya', 'y', 'yup', 'yap', 'baik', 'baiklah', 'noted',
         'sebentar', 'bentar', 'tunggu', 'nanti', 'dulu', 'deal', 'mantap', 'mantab', 'setuju', 'boleh', 'lanjut', 'gas', 'sesuai', 'betul', 'benar', 'bener', 'cocok', 'yes', 'fix', 'jadi', 'udah', 'sudah',
         'terima', 'kasih', 'makasih', 'trims', 'thanks', 'thank', 'you', 'thx', 'tq', 'ty', 'tengkyu', 'suwun', 'nuwun', 'matur',
@@ -26,7 +26,7 @@ class ReplySignals
     ];
 
     /** Of those, the words that agree to something (not only thanks or "wait"). */
-    private const AGREE_WORDS = ['ok', 'oke', 'okey', 'okay', 'oce', 'okeh', 'okok', 'k', 'sip', 'siap', 'ya', 'iya', 'y', 'yup', 'yap', 'baik', 'baiklah',
+    public const AGREE_WORDS = ['ok', 'oke', 'okey', 'okay', 'oce', 'okeh', 'okok', 'k', 'sip', 'siap', 'ya', 'iya', 'y', 'yup', 'yap', 'baik', 'baiklah',
         'deal', 'mantap', 'mantab', 'setuju', 'boleh', 'lanjut', 'gas', 'sesuai', 'betul', 'benar', 'bener', 'cocok', 'yes', 'fix', 'jadi'];
 
     /** Signs that an answer talks about its own instructions instead of to the buyer. */
