@@ -2,6 +2,15 @@
 
 ## [Unreleased](https://github.com/laravel/laravel/compare/v13.10.1...13.x)
 
+### JITU LEAD
+
+* Resi yang dihubungkan manual membawa cara bayar (Prompt T, 29-11-2026): Hubungkan resi dan Impor resi mengisi
+  Cara bayar, Total COD dan kurir dari order Everpro dengan nomor resi itu, atau dari lead; cara bayar kosong wajib
+  dipilih, COD wajib dengan total, kurir tidak lagi diisi "JNE" sendiri; peringatan bila Everpro, lead, isian, atau
+  pola resi berbeda. Admin bisa mengoreksi lewat "Ubah cara bayar" di Pengiriman. Perintah
+  `shipping:fill-linked-payment` (mode periksa; `--apply`) mengisi ulang resi manual lama tanpa pesan, tanpa ubah tahap,
+  tanpa event Meta.
+
 ## [v13.10.1](https://github.com/laravel/laravel/compare/v13.10.0...v13.10.1) - 2026-08-25
 
 **Full Changelog**: https://github.com/laravel/laravel/compare/v13.10.0...v13.10.1

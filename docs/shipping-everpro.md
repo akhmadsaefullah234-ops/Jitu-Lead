@@ -245,12 +245,41 @@ Cadangan: `shipping:track` tiap 2 jam melacak massal resi yang belum selesai dan
 
 Resi yang dibuat manual (mis. di aplikasi atau dashboard Everpro) bisa dihubungkan ke lead:
 
-- **Hubungkan resi** (menu ⋯ Inbox dan tombol **Pengiriman** di halaman lead): nomor resi dan kurir (bawaan JNE). Dibuat
-  kiriman dengan sumber `manual` tanpa order Everpro (tidak bisa dibatalkan dari JITU LEAD), nomor resi dan kurir diisi ke
-  lead, lalu resi langsung dilacak sekali.
+- **Hubungkan resi** (menu ⋯ Inbox dan tombol **Pengiriman** di halaman lead): nomor resi, kurir, **Cara bayar**
+  (COD/Transfer) dan **Total COD**. Dibuat kiriman dengan sumber `manual` tanpa order Everpro (tidak bisa dibatalkan dari
+  JITU LEAD), nomor resi dan kurir diisi ke lead, lalu resi langsung dilacak sekali.
+- **Cara bayar, total COD dan kurir** (`App\Shipping\Shipments\LinkPayment`, Prompt T 29-11-2026). Sebelumnya
+  `Shipments::link()` tidak mengisi `is_cod`, `cod_amount` dan `charged`, sehingga kiriman COD tampil "Transfer" (kolom
+  dan filter Bayar, total COD, `text_cod`/`{cod_total}`, label, ringkasan), dan kurir kosong diisi "JNE". Sekarang:
+  1. Saat nomor resi diketik, order dengan nomor itu dicari di `GET /shipment/v1/orders` (endpoint yang sama dengan
+     pencocokan TRD; 4 halaman terbaru, `awb_number`, atau `shipment_order_no` untuk TRD…). Bila ketemu, `is_cod`,
+     `total_cod` dan `courier_detail` order itu mengisi formulir; ongkir, biaya COD, dana cair, cashback dan nomor order
+     Everpro ikut disimpan.
+  2. Bila tidak ketemu (atau daftar Everpro tidak bisa dibaca, dengan pesan), formulir terisi dari lead: `payment_type`
+     (cod = COD; transfer/lainnya = Transfer) dan total `deal_value`, atau harga × jumlah + ongkir. Kurir dari kurir lead.
+  3. Cara bayar lead kosong: tidak dianggap transfer, CS wajib memilih. COD wajib dengan total > 0. Kurir wajib; tidak
+     pernah diisi "JNE" sendiri.
+  4. Bila Everpro dan lead berbeda (cara bayar atau total), atau isian berbeda dari Everpro/lead, atau pola resi tidak
+     cocok dengan kurir (`SPXID…` Shopee Express, `JP`/`JX` + 10 angka J&T, `NLID…` Ninja, `IDE…` ID Express), peringatan
+     tampil dan CS mencentang "Saya sudah memeriksa perbedaan di atas" sebelum menyimpan. Data lead tidak pernah diubah.
+  5. Kiriman menyimpan `charged` = ongkir lead dan `request.payment_source` (`everpro`, `lead`, atau `cs` bila CS mengubah).
+     Riwayat lead mencatat "Cara bayar: COD Rp… (data order Everpro)" beserta peringatannya.
+- **Ubah cara bayar** (Pengiriman, per baris, hanya admin, hanya resi manual): mengoreksi cara bayar dan total COD
+  kiriman. Hanya kiriman yang berubah: tidak ada pesan, tahap dan data lead tetap; riwayat lead mencatat koreksinya.
+  Modal menampilkan data pembanding dari Everpro atau lead.
+- **Isi ulang data lama**: `php artisan shipping:fill-linked-payment` (mode periksa: hanya menampilkan; `--apply` untuk
+  menyimpan; `--tenant=<id>`; `--pages=20` halaman daftar order Everpro). Hanya resi manual tanpa
+  `request.payment_source` (dihubungkan sebelum perubahan ini). Sumber: order Everpro (nomor order atau resi), lalu lead.
+  Kurir hanya diganti bila Everpro menyebut merek lain. Baris tanpa sumber (tidak ada di Everpro dan cara bayar lead
+  kosong, atau COD tanpa total) dibiarkan dan dilaporkan; resi yang polanya tidak cocok dengan kurirnya hanya dilaporkan.
+  Tidak mengirim pesan, tidak mengubah tahap, tidak mengirim event ke Meta, data lead tetap. Log hanya berisi jumlah.
+  `shipping:fix-everpro-orders` juga mengisi cara bayar dari order Everpro saat mengganti TRD… ke resi asli.
 - **Impor resi** (daftar Lead): unggah ekspor CSV/XLSX. Kolom ditebak dari judulnya dan bisa diganti. Baris dicocokkan
   lewat nomor HP penerima (dinormalisasi). Bila ada beberapa lead dengan nomor itu, yang di tahap Dikemas & dikirim tanpa
   resi diutamakan. Baris yang ragu atau tidak cocok dipilih manual atau dilewati, dan hanya baris yang dipilih yang disimpan.
+  Kolom **Bayar** per baris memakai aturan yang sama dengan Hubungkan resi (order Everpro dengan nomor resi itu, lalu lead
+  yang dipilih), bisa diubah, dengan peringatan bila berbeda. Baris tanpa cara bayar ditolak dengan alasannya. Kolom kurir
+  boleh kosong bila order Everpro menyebut kurirnya; tidak ada lagi bawaan JNE.
 - **Pesan ke pembeli**: opsi "Kirim nomor resi ke pembeli sekarang" bawaannya mati. Status yang sudah lewat saat resi
   dihubungkan hanya dicatat sebagai riwayat; pembeli hanya mendapat pesan untuk perubahan status sesudahnya. Bila paket
   sudah diterima saat dihubungkan, lead dipindah ke Selesai tanpa pesan (opsi, bawaan aktif, lewat aturan "paket

@@ -847,26 +847,60 @@ class Shipments
         return (bool) preg_match('/^TRD\d{6,}$/i', trim((string) $value));
     }
 
-    /** @var array<int, array{at: int, orders: array<string, RemoteOrder>}> the provider's recent orders per agency, read once a minute or two */
+    /** @var array<int, array{at: int, pages: int, orders: array<string, RemoteOrder>}> the provider's recent orders per agency, read once a minute or two */
     private array $orderLists = [];
 
     /** One order of the provider's own list by its number (one read of the list serves a whole import). */
     public function providerOrder(string $orderNo, int $pages = 20): ?RemoteOrder
     {
+        return $this->orderList($pages)[strtoupper(trim($orderNo))] ?? null;
+    }
+
+    /** The order of the provider's own list with this tracking number (newest $pages pages; one read serves an import). */
+    public function orderForAwb(string $awb, int $pages = 4): ?RemoteOrder
+    {
+        $awb = self::normalizeAwb($awb);
+
+        return $awb === '' ? null : collect($this->orderList($pages))->first(fn (RemoteOrder $o) => $o->awb !== null && self::normalizeAwb($o->awb) === $awb);
+    }
+
+    /**
+     * The provider's order behind a number typed or imported by hand (a tracking number, or Everpro's TRD… order
+     * number), for its way of paying, COD total and courier. Never stops the link: a provider that keeps no order
+     * list, or one that cannot be read now, is null with the reason.
+     *
+     * @return array{0: ?RemoteOrder, 1: ?string} the order, and why there is none when the list could not be read
+     */
+    public function linkedOrder(string $number, int $pages = 4): array
+    {
+        $number = self::normalizeAwb($number);
+
+        try {
+            return [self::isProviderOrderNo($number) ? $this->providerOrder($number) : $this->orderForAwb($number, $pages), null];
+        } catch (CarrierException $e) {
+            Log::warning('Everpro order list unreadable for a linked number', ['tenant' => $this->current->id(), 'kind' => $e->kind]);
+
+            return [null, 'Data order '.config('carriers.labels.everpro', 'Everpro').' tidak bisa dibaca sekarang ('.$e->getMessage().'). Cara bayar diambil dari lead.'];
+        }
+    }
+
+    /** @return array<string, RemoteOrder> by order number; a longer list read since serves a shorter one */
+    private function orderList(int $pages): array
+    {
         $provider = Carriers::for($this->current->get());
 
         if (! $provider instanceof ListsOrders) {
-            return null;
+            return [];
         }
 
         $list = $this->orderLists[$this->current->id()] ?? null;
 
-        if ($list === null || $list['at'] < now()->getTimestamp() - 120) {
-            $list = ['at' => now()->getTimestamp(), 'orders' => collect($provider->recentOrders($pages))->keyBy(fn (RemoteOrder $o) => strtoupper($o->orderNo))->all()];
+        if ($list === null || $list['at'] < now()->getTimestamp() - 120 || $list['pages'] < $pages) {
+            $list = ['at' => now()->getTimestamp(), 'pages' => $pages, 'orders' => collect($provider->recentOrders($pages))->keyBy(fn (RemoteOrder $o) => strtoupper($o->orderNo))->all()];
             $this->orderLists[$this->current->id()] = $list;
         }
 
-        return $list['orders'][strtoupper(trim($orderNo))] ?? null;
+        return $list['orders'];
     }
 
     /**
@@ -888,9 +922,13 @@ class Shipments
 
         if ($apply) {
             DB::transaction(function () use ($shipment, $remote, $no) {
+                // A number linked before the way of paying was kept takes the order's too (nothing is sent).
+                $payment = data_get($shipment->request, 'payment_source') === null && (! $remote->cod || $remote->totalCod > 0)
+                    ? ['is_cod' => $remote->cod, 'cod_amount' => $remote->cod ? $remote->totalCod : null,
+                        'request' => ['payment_source' => LinkPayment::EVERPRO] + (array) $shipment->request] : [];
                 $shipment->forceFill(array_filter([
                     'provider_order_no' => $remote->orderNo, 'awb' => $remote->awb, 'courier' => filled($remote->courier) ? $remote->courier : null,
-                ]) + ['untrackable_at' => null, 'track_failures' => 0])->save();
+                ]) + $payment + ['untrackable_at' => null, 'track_failures' => 0])->save();
                 $lead = $shipment->lead;
 
                 if ($lead !== null && strcasecmp((string) $lead->tracking_number, $no) === 0) {
@@ -1177,12 +1215,16 @@ class Shipments
      * A parcel already delivered closes the lead (Selesai) without any message, dated to the delivery so a
      * review follow-up whose time has passed is not sent.
      *
+     * Way of paying, COD total and courier (LinkPayment): what the person gave, else the provider's order with that
+     * number, else the lead. Never assumed: an unknown way of paying or courier stops the link, COD needs a total
+     * above Rp0. The lead's own way of paying is never changed here; what was saved and where it came from is noted.
+     *
      * @return array{0: Shipment, 1: string} the parcel, and what tracking said, for the agent
      */
-    public function link(Lead $lead, string $awb, ?string $courier, ?User $actor = null, bool $notify = false, bool $closeDelivered = true): array
+    public function link(Lead $lead, string $awb, ?string $courier, ?User $actor = null, bool $notify = false, bool $closeDelivered = true, ?bool $cod = null, ?int $codAmount = null): array
     {
         $awb = self::normalizeAwb($awb);
-        $courier = filled($courier) ? trim($courier) : 'JNE';
+        $courier = filled($courier) ? trim($courier) : null;
 
         if ($problem = self::awbProblem($awb)) {
             throw new CarrierException($problem);
@@ -1190,11 +1232,10 @@ class Shipments
 
         $account = $this->account() ?? throw new CarrierException('Pengiriman otomatis belum diatur di Pengaturan & Alat > Pengaturan pengiriman.', CarrierException::AUTH);
         $orderNo = null;
+        [$remote] = $this->linkedOrder($awb);
 
         if (self::isProviderOrderNo($awb)) {
             // Everpro's own order number, not a tracking number: swapped for the tracking number of that order.
-            $remote = $this->providerOrder($awb);
-
             if ($remote?->awb === null) {
                 throw new CarrierException($awb.' adalah nomor order Everpro, bukan nomor resi, dan '.($remote === null ? 'tidak ditemukan di daftar order Everpro.' : 'resinya belum terbit.').' Isi nomor resi (AWB) dari kurir.');
             }
@@ -1202,7 +1243,29 @@ class Shipments
             [$orderNo, $awb, $courier] = [$remote->orderNo, $remote->awb, filled($remote->courier) ? $remote->courier : $courier];
         }
 
-        $shipment = DB::transaction(function () use ($lead, $awb, $courier, $account, $actor, $orderNo) {
+        $everpro = LinkPayment::fromRemote($remote);
+        $suggested = LinkPayment::suggest($lead, $everpro);
+        $courier ??= $suggested['courier'] ?? throw new CarrierException('Kurir resi '.$awb.' belum diisi dan tidak ada di data order Everpro. Pilih kurirnya.');
+
+        if ($cod === null) {
+            $cod = $suggested['cod'] ?? throw new CarrierException('Cara bayar resi '.$awb.' belum diketahui (tidak ada di data order Everpro maupun di lead). Pilih COD atau Transfer.');
+        }
+
+        if ($cod) {
+            $codAmount ??= $suggested['cod'] ? $suggested['total'] : null;
+            $codAmount ??= ($everpro['total'] ?? null) ?? LinkPayment::leadTotal($lead);
+
+            if ((int) $codAmount <= 0) {
+                throw new CarrierException('Total COD resi '.$awb.' harus lebih dari Rp0. Isi total yang ditagih kurir.');
+            }
+        }
+
+        $codAmount = $cod ? (int) $codAmount : null;
+        $source = LinkPayment::source($lead, $everpro, $cod, $codAmount);
+        $warnings = LinkPayment::warnings($lead, $everpro, $cod, $codAmount, $courier, $awb);
+        $orderNo ??= $remote !== null && ! Shipment::query()->where('provider_order_no', $remote->orderNo)->exists() ? $remote->orderNo : null;
+
+        $shipment = DB::transaction(function () use ($lead, $awb, $courier, $account, $actor, $orderNo, $cod, $codAmount, $source, $remote) {
             Lead::query()->whereKey($lead->getKey())->lockForUpdate()->first();
 
             if ($other = self::awbOwner($awb, $lead)) {
@@ -1226,7 +1289,10 @@ class Shipments
                 'lead_id' => $lead->getKey(), 'provider' => $account->provider, 'source' => Shipment::MANUAL, 'sequence' => $sequence,
                 'client_order_no' => 'MAN-'.$this->current->id().'-'.$lead->getKey().'-'.$sequence, 'provider_order_no' => $orderNo, 'awb' => $awb, 'courier' => $courier,
                 'state' => Shipment::SHIPPED, 'status' => ShipmentStatus::AWB_CREATED, 'awb_notified_at' => now(), 'linked_at' => now(),
-                'request' => array_filter(['by' => $actor?->getKey()]),
+                'is_cod' => $cod, 'cod_amount' => $codAmount, 'charged' => $lead->shipping_cost,
+                // What the provider charges and pays out, when its order was found.
+                'price' => $remote?->shipmentPrice, 'cod_fee' => $remote?->codFee, 'cod_disbursement' => $remote?->codDisbursement, 'cashback' => $remote?->cashback,
+                'request' => array_filter(['by' => $actor?->getKey(), 'payment_source' => $source]),
             ]);
         });
 
@@ -1244,7 +1310,9 @@ class Shipments
             $note = 'Nomor resi disimpan tanpa pesan ke pembeli.';
         }
 
-        $lead->activities()->create(['user_id' => $actor?->getKey(), 'type' => 'note', 'body' => 'Resi '.$awb.' ('.$courier.') dihubungkan'.($actor ? ' oleh '.$actor->name : '').'. '.$note]);
+        $lead->activities()->create(['user_id' => $actor?->getKey(), 'type' => 'note', 'body' => 'Resi '.$awb.' ('.$courier.') dihubungkan'.($actor ? ' oleh '.$actor->name : '').'. '
+            .'Cara bayar: '.LinkPayment::label($cod, $codAmount).' ('.LinkPayment::SOURCES[$source].'). '.$note
+            .($warnings !== [] ? ' Peringatan: '.implode(' ', $warnings) : '')]);
 
         try {
             $result = $this->trackOnce($shipment);
@@ -1260,6 +1328,55 @@ class Shipments
 
         return [$shipment->refresh(), 'Status sekarang: '.ShipmentStatus::label($shipment->status ?? ShipmentStatus::AWB_CREATED).'.'
             .($shipment->status === ShipmentStatus::DELIVERED && $lead->fresh()->stage?->type === StageType::Won ? ' Lead dipindah ke Selesai tanpa pesan.' : '')];
+    }
+
+    /**
+     * An admin corrects how a linked parcel is paid. Only the parcel changes (no message, no stage, no event to
+     * Meta, the lead's own way of paying stays); the change is noted on the lead.
+     */
+    public function correctPayment(Shipment $shipment, bool $cod, ?int $codAmount, ?User $actor = null): void
+    {
+        if (! $shipment->manual()) {
+            throw new CarrierException('Hanya kiriman yang resinya dihubungkan manual yang bisa dikoreksi di sini.');
+        }
+
+        if ($cod && (int) $codAmount <= 0) {
+            throw new CarrierException('Total COD harus lebih dari Rp0.');
+        }
+
+        $before = LinkPayment::label((bool) $shipment->is_cod, $shipment->cod_amount);
+        $after = LinkPayment::label($cod, $cod ? (int) $codAmount : null);
+        $shipment->forceFill(['is_cod' => $cod, 'cod_amount' => $cod ? (int) $codAmount : null,
+            'request' => ['payment_source' => LinkPayment::PERSON, 'payment_corrected_by' => $actor?->getKey()] + (array) $shipment->request])->save();
+
+        $shipment->lead?->activities()->create(['user_id' => $actor?->getKey(), 'type' => 'note',
+            'body' => 'Cara bayar kiriman resi '.$shipment->awb.' dikoreksi'.($actor ? ' oleh '.$actor->name : '').': '.$before.' → '.$after.'. Tanpa pesan ke pembeli.']);
+    }
+
+    /**
+     * What a parcel linked before its way of paying was kept should say, from the provider's order (by its number
+     * or tracking number) or else the lead; null with the reason when neither tells. Nothing is saved here.
+     *
+     * @return array{cod: bool, total: ?int, courier: ?string, source: string, order: ?string}|array{reason: string}
+     */
+    public function linkedPaymentFor(Shipment $shipment, int $pages = 20): array
+    {
+        $lead = $shipment->lead;
+
+        if ($lead === null) {
+            return ['reason' => 'lead tidak ada'];
+        }
+
+        $remote = filled($shipment->provider_order_no) ? $this->providerOrder((string) $shipment->provider_order_no, $pages) : null;
+        $remote ??= filled($shipment->awb) ? $this->orderForAwb((string) $shipment->awb, $pages) : null;
+        $suggested = LinkPayment::suggest($lead, LinkPayment::fromRemote($remote));
+
+        return match (true) {
+            $suggested['cod'] === null => ['reason' => 'tidak ada di daftar order Everpro dan cara bayar lead kosong'],
+            $suggested['cod'] && (int) $suggested['total'] <= 0 => ['reason' => 'COD tanpa total (Everpro maupun lead)'],
+            default => ['cod' => $suggested['cod'], 'total' => $suggested['cod'] ? (int) $suggested['total'] : null,
+                'courier' => $remote !== null && filled($remote->courier) ? $remote->courier : null, 'source' => $suggested['source'], 'order' => $remote?->orderNo],
+        };
     }
 
     /** The scheduled tracking of a linked number: one call; three calls that do not know it stop the tracking. */

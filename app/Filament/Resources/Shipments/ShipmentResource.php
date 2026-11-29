@@ -252,6 +252,7 @@ class ShipmentResource extends Resource
                     ->visible(fn (Shipment $r) => $r->printable() && $r->printed_at !== null)
                     ->action(fn (Shipment $record) => self::mark(collect([$record]), false)),
                 // The row's own parcel (not the lead's newest): rules in Shipment::cancellable() / deletable().
+                ShipmentActions::correctPayment(),
                 ShipmentActions::cancelShipment(fn (Action $action) => $action->getRecord(), 'cancel')->label('Batalkan'),
                 ShipmentActions::deleteShipment('delete'),
             ])
