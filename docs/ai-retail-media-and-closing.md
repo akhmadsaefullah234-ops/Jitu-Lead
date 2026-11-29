@@ -59,6 +59,35 @@ The guard is in code, not only in the prompt:
 
 Tests: `tests/Feature/CodCheckTest.php`.
 
+### Orders already closed (`App\Ai\ClosedOrder`, Prompt S, 29-11-2026)
+
+Found on lead #1235: the order closed on "Cod" before #148, CS linked the resi, and the buyer's "Siap" after the switch was
+turned on got a second order check. These rules hold with the COD switch on or off.
+
+An order is **closed** when the lead has an active parcel (`Shipment::latestFor`: not cancelled or failed, booked here
+or linked by hand) or the lead is in "Dikemas & dikirim" or later ("Selesai"), however it got there (CS too).
+
+- `catat_pesanan` (konfirmasi or draft) on a closed order is never held for a check, recorded or moved. The same order
+  (or a bare acknowledgement) returns `sudah_tercatat`, which tells the model to answer normally without summarising;
+  a different order (a change or cancellation) returns `perlu_cs` and the chat goes to CS (`ai_handoff`).
+- The prompt gets "PESANAN SUDAH CLOSING" (with the resi or stage) so "siap", "ok", "terima kasih" get a short reply.
+- An "ok" never agrees to a summary or check sent after the order closed (`OrderConfirmation::summaryOrder`), unless the
+  buyer started a new draft order after it closed.
+- A check still waiting stops counting once the order closes another way after it (`order_check_cancelled`).
+- A new order stays possible: `pesanan_baru` true on `catat_pesanan` (a new order form sets it). After "Selesai"/"Batal"
+  anything is recorded; while a parcel is out only a different order (an extra unit); the same order word for word
+  goes to CS.
+- `RecordOrder` never writes an `order_recorded` with the same content as the last one (items, variant, quantity,
+  address words, courier, way of paying), for transfer too. Each new `order_recorded` keeps that content in `meta.isi`.
+- Before a closed order, a changed order (not yet shipped) goes through the COD check as before.
+
+Purchase: `PipelineConversions` sends a Purchase only when the lead **enters** a stage mapped to Purchase, with event_id
+`lead-{id}-Purchase-{order activity id}`. Recording again while the lead stays in "Dikemas & dikirim" sends nothing,
+but a lead moved back and into shipping again after a second `order_recorded` got a new event_id and so a second
+Purchase. `ClosedOrder::purchaseOrderId` now gives an order that repeats the one before it (same content, or for older
+activities the same text after "dicatat oleh …:", with no "Selesai"/"Batal" in between) the first one's id, so Meta
+dedupes it. Tests: `tests/Feature/CodCheckTest.php` (closed orders), `tests/Feature/PipelineConversionsTest.php`.
+
 No step depends on the time of day. The only setting that holds AI replies is Arahan AI > Jam malam, which is off unless
 the agency turns it on.
 

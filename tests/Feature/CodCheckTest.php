@@ -4,12 +4,15 @@ namespace Tests\Feature;
 
 use App\Actions\GenerateAiReply;
 use App\Actions\HandleInboundWhatsApp;
+use App\Actions\MoveLeadToStage;
 use App\Actions\ProvisionTenant;
 use App\Actions\RunFollowUps;
 use App\Ai\AiSettings;
+use App\Ai\ClosedOrder;
 use App\Ai\CodCheck;
 use App\Ai\ReplySignals;
 use App\Ai\ShopTools;
+use App\Automation\StageAutomation;
 use App\Enums\AiMode;
 use App\Enums\MessageStatus;
 use App\Enums\WaChannelStatus;
@@ -21,12 +24,14 @@ use App\Models\FollowUpRule;
 use App\Models\Lead;
 use App\Models\LeadActivity;
 use App\Models\Property;
+use App\Models\Shipment;
 use App\Models\Stage;
 use App\Models\Tenant;
 use App\Models\TrackingSetting;
 use App\Models\User;
 use App\Models\WaChannel;
 use App\Models\WaMessage;
+use App\Shipping\Carriers\ShipmentStatus;
 use App\Support\CurrentTenant;
 use App\Support\PhoneNumber;
 use App\WhatsApp\GatewayUrlGuard;
@@ -627,6 +632,210 @@ class CodCheckTest extends TestCase
         $this->assertSame('Siap kak, pesanan COD dicatat. Total Rp 240.000 dibayar saat paket diterima.', $this->last());
         $this->assertStringNotContainsString(CodCheck::RULE, collect($this->asked())->last()['system']);
         $this->assertSame(0, $this->activities($lead, CodCheck::SENT));
+    }
+
+    // ---- Orders already closed (Prompt S) -----------------------------------------------------------------------
+
+    /** catat_pesanan for the order of rincian(): Kaos Lari Hitam x2 to the Manado address. */
+    private function order(array $input = []): array
+    {
+        return $this->tool(ShopTools::RECORD, $input + ['status' => 'konfirmasi', 'pembayaran' => 'cod', 'nama' => 'Sari', 'items' => [['product_id' => $this->kaos->id, 'varian' => 'Hitam', 'jumlah' => 2]],
+            'alamat' => 'Jl. Sam Ratulangi No. 12 RT 002/RW 001, Kel. Wenang Utara', 'kota' => 'Kota Manado', 'provinsi' => 'Sulawesi Utara']);
+    }
+
+    /** A COD order closed like #1235 before #148: recorded on "Cod", moved to "Dikemas & dikirim", Purchase sent. */
+    private function closedCod(): Lead
+    {
+        $this->tracking();
+        $lead = $this->rincian();
+        $this->ai = [$this->order(), $this->text('Siap kak, pesanan COD dicatat. Total Rp 240.000 dibayar saat paket diterima.')];
+        $this->travel(2)->minutes();
+        $this->says('Cod');
+        $this->assertSame(1, $this->recorded($lead));
+        $this->assertSame('Dikemas & dikirim', $this->stageOf($lead));
+        $this->assertSame(1, $this->purchases());
+
+        return $lead;
+    }
+
+    /** CS links a tracking number made in the provider's app, and the buyer gets the resi message. */
+    private function linkResi(Lead $lead): void
+    {
+        $this->inShop(fn () => Shipment::query()->create([
+            'lead_id' => $lead->id, 'provider' => 'everpro', 'source' => Shipment::MANUAL, 'client_order_no' => 'JL-M-'.++$this->n, 'state' => Shipment::SHIPPED,
+            'awb' => 'JX3935126318', 'courier' => 'JNE REG', 'status' => ShipmentStatus::AWB_CREATED, 'is_cod' => true, 'linked_at' => now(),
+        ]));
+        $this->summary($lead, strtr(StageAutomation::SHIPPED_MESSAGE, ['{nama}' => 'Sari', '{kurir}' => 'JNE REG', '{resi}' => 'JX3935126318', '{lacak}' => 'https://cekresi.com/?noresi=JX3935126318']));
+    }
+
+    /** @return list<array> the tool results the model was given in its last request */
+    private function toolResults(): array
+    {
+        return collect(collect($this->asked())->last()['messages'])->pluck('content')->filter(fn ($c) => is_array($c))->flatten(1)
+            ->where('type', 'tool_result')->map(fn ($r) => json_decode(is_array($r['content']) ? $r['content'][0]['text'] : $r['content'], true))->values()->all();
+    }
+
+    public function test_lead_1235_siap_and_ok_after_the_resi_get_no_check_no_new_record_and_no_purchase(): void
+    {
+        $lead = $this->closedCod();
+        $this->travel(20)->minutes();
+        $this->linkResi($lead);
+        $this->travel(150)->minutes();
+        $this->switchOn();
+
+        // "Siap": the model calls catat_pesanan as on 29-11; nothing is held, recorded or sent by the system.
+        $this->ai = [$this->order(), $this->text('Siap kak, pesanannya sudah tercatat dan sedang kami proses ya 🙏')];
+        $siap = $this->says('Siap');
+
+        $this->assertSame(AiDraft::SENT, $this->draftFor($siap)->status);
+        $this->assertSame('Siap kak, pesanannya sudah tercatat dan sedang kami proses ya 🙏', $this->last());
+        $this->assertSame(ClosedOrder::SAME, $this->toolResults()[0]['status']);
+        $this->assertStringContainsString('PESANAN SUDAH CLOSING', collect($this->asked())->last()['system']);
+        $this->assertStringContainsString('JX3935126318', collect($this->asked())->last()['system']);
+
+        $this->travel(2)->minutes();
+        $this->ai = [$this->text('Sama-sama kak 🙏')];
+        $this->says('ok');
+
+        foreach ($this->sent() as $body) {
+            $this->assertStringNotContainsString('*Konfirmasi pesanan*', (string) $body);
+        }
+        $this->assertSame(0, $this->activities($lead, CodCheck::SENT));
+        $this->assertSame(1, $this->recorded($lead));
+        $this->assertSame('Dikemas & dikirim', $this->stageOf($lead));
+        $this->assertSame(1, $this->purchases());
+    }
+
+    public function test_cs_closing_by_moving_the_stage_without_an_order_record(): void
+    {
+        $this->switchOn();
+        $this->tracking();
+        $lead = $this->rincian();
+        $this->inShop(fn () => app(MoveLeadToStage::class)($lead->fresh(), Stage::query()->where('name', 'Dikemas & dikirim')->firstOrFail(), $this->shop->users()->first()));
+        $this->assertSame(1, $this->purchases());
+
+        $this->travel(2)->minutes();
+        $this->ai = [$this->order(), $this->text('Siap kak, pesanannya sudah diproses ya.')];
+        $this->says('Cod');
+
+        $this->assertSame('Siap kak, pesanannya sudah diproses ya.', $this->last());
+        $this->assertSame(ClosedOrder::SAME, $this->toolResults()[0]['status']);
+        $this->assertSame(0, $this->activities($lead, CodCheck::SENT));
+        $this->assertSame(0, $this->recorded($lead));
+        $this->assertSame('Dikemas & dikirim', $this->stageOf($lead));
+        $this->assertSame(1, $this->purchases());
+    }
+
+    public function test_a_waiting_check_no_longer_counts_once_cs_links_a_resi(): void
+    {
+        $this->switchOn();
+        $lead = $this->rincian();
+        $this->travel(2)->minutes();
+        $this->says('Cod');
+        $this->assertIsCheck($this->last());
+
+        $this->travel(5)->minutes();
+        $this->linkResi($lead);
+        $this->travel(2)->minutes();
+        $this->ai = [$this->text('Siap kak 🙏')];
+        $this->says('ok');
+
+        $this->assertSame(0, $this->recorded($lead));
+        $this->assertSame(1, $this->activities($lead, CodCheck::CANCELLED));
+        $this->assertSame(1, $this->activities($lead, CodCheck::SENT));
+        $this->assertNull($this->inShop(fn () => CodCheck::pending($lead->fresh())));
+        $this->assertSame('Siap kak 🙏', $this->last());
+    }
+
+    public function test_the_model_recording_a_closed_order_again_is_told_it_is_recorded_with_the_switch_off_too(): void
+    {
+        $lead = $this->closedCod();
+        $this->travel(5)->minutes();
+        $this->ai = [$this->order(), $this->text('Pesanannya sudah tercatat dan diproses kak.')];
+
+        $this->says('Kak pesanan saya Kaos Lari hitam 2 ya, COD');
+
+        $this->assertSame(ClosedOrder::SAME, $this->toolResults()[0]['status']);
+        $this->assertSame(ClosedOrder::SAME_RESULT, $this->toolResults()[0]['pesan']);
+        $this->assertSame(1, $this->recorded($lead));
+        $this->assertSame(1, $this->purchases());
+    }
+
+    public function test_a_change_after_the_resi_goes_to_cs_and_changes_nothing(): void
+    {
+        $lead = $this->closedCod();
+        $this->linkResi($lead);
+        $this->switchOn();
+        $this->travel(5)->minutes();
+        $this->ai = [$this->order(['items' => [['product_id' => $this->kaos->id, 'varian' => 'Putih', 'jumlah' => 2]]]), $this->text('Siap kak, warnanya kami ganti putih.')];
+
+        $change = $this->says('Kak warnanya ganti putih ya');
+
+        $this->assertSame(AiDraft::HANDOFF, $this->draftFor($change)->status);
+        $this->assertStringContainsString('sudah closing', (string) $this->draftFor($change)->reason);
+        $this->assertSame(ClosedOrder::CHANGE, $this->toolResults()[0]['status']);
+        $this->assertNotSame('Siap kak, warnanya kami ganti putih.', $this->last());
+        $this->assertSame('Hitam', $lead->fresh()->variant);
+        $this->assertSame(1, $this->recorded($lead));
+        $this->assertSame(0, $this->activities($lead, CodCheck::SENT));
+    }
+
+    public function test_a_change_before_the_resi_gets_the_cod_check_and_the_same_transfer_order_is_not_recorded_twice(): void
+    {
+        $this->switchOn();
+        $lead = $this->buyer();
+        $this->summary($lead, 'Rincian pesanan kak: Kaos Lari Hitam x2 Rp 178.000 + ongkir JNE REG Rp 62.000 = total Rp 240.000. Pembayaran via transfer ya. Mohon konfirmasinya.');
+        $this->says('Sesuai kak');
+        $this->assertSame(1, $this->recorded($lead));
+        $this->assertSame('Menunggu pembayaran', $this->stageOf($lead));
+        $instructions = count($this->sent());
+
+        // The same transfer order again: nothing written, no second payment instruction.
+        $this->travel(2)->minutes();
+        $this->ai = [$this->order(['pembayaran' => 'transfer']), $this->text('Pesanannya sudah tercatat kak, silakan transfer sesuai total ya.')];
+        $this->says('Jadi pesanan saya kaos hitam 2 ya kak');
+        $this->assertSame(ClosedOrder::SAME, $this->toolResults()[0]['status']);
+        $this->assertSame(1, $this->recorded($lead));
+        $this->assertCount($instructions + 1, $this->sent());
+
+        // No parcel and not shipping yet: a change to COD goes through the check as usual.
+        $this->travel(2)->minutes();
+        $this->ai = [$this->order(['items' => [['product_id' => $this->kaos->id, 'varian' => 'Hitam', 'jumlah' => 3]]])];
+        $this->says('Kak jadi 3 ya, bayarnya COD aja');
+        $this->assertStringContainsString('*Konfirmasi pesanan*', $this->last());
+        $this->assertStringEndsWith(CodCheck::CLOSING, $this->last());
+        $this->assertStringContainsString('Kaos Lari (Hitam) x 3', $this->last());
+        $this->assertSame(1, $this->recorded($lead));
+
+        $this->says('OK');
+        $this->assertSame(2, $this->recorded($lead));
+        $this->assertSame('Dikemas & dikirim', $this->stageOf($lead));
+    }
+
+    public function test_a_real_second_order_is_still_recorded(): void
+    {
+        $lead = $this->closedCod();
+        $this->linkResi($lead);
+        $this->travel(5)->minutes();
+
+        // An extra unit while the first parcel is on its way: a new order.
+        $this->ai = [$this->order(['pesanan_baru' => true, 'items' => [['product_id' => $this->kaos->id, 'varian' => 'Putih', 'jumlah' => 1]]]), $this->text('Siap kak, pesanan tambahan Kaos Lari Putih 1 dicatat.')];
+        $this->says('Kak saya mau pesan lagi 1 yang putih ya, COD');
+        $this->assertSame(2, $this->recorded($lead));
+
+        // The same order word for word while it is still on its way is no new order: CS decides.
+        $this->travel(5)->minutes();
+        $this->ai = [$this->order(['pesanan_baru' => true, 'items' => [['product_id' => $this->kaos->id, 'varian' => 'Putih', 'jumlah' => 1]]])];
+        $again = $this->says('Pesan lagi 1 yang putih ya kak');
+        $this->assertSame(AiDraft::HANDOFF, $this->draftFor($again)->status);
+        $this->assertSame(2, $this->recorded($lead));
+
+        // After "Selesai" the buyer may order the very same thing again.
+        $this->inShop(fn () => $lead->fresh()->forceFill(['stage_id' => Stage::query()->where('name', 'Selesai')->value('id'), 'stage_entered_at' => now()])->save());
+        $this->travel(5)->minutes();
+        $this->ai = [$this->order(['pesanan_baru' => true]), $this->text('Siap kak, pesanan baru dicatat.')];
+        $this->says('Kak mau order lagi kaos hitam 2 COD ya');
+        $this->assertSame(3, $this->recorded($lead));
     }
 
     public function test_the_switch_is_per_agency_off_by_default_and_kept_by_the_settings_form(): void

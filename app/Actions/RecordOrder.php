@@ -2,6 +2,7 @@
 
 namespace App\Actions;
 
+use App\Ai\ClosedOrder;
 use App\Ai\LeadQuote;
 use App\Automation\StageAutomation;
 use App\Leads\ChatShippingDetails;
@@ -70,9 +71,17 @@ class RecordOrder
         $subtotal = $quote->subtotal();
         $total = $subtotal !== null ? $subtotal + $option->price : null;
         // The city and province are added unless the buyer already wrote them
-        $fullAddress = implode(', ', [$address, ...array_filter([$order['kecamatan'] ?? null, $quote->city, $quote->province], fn ($p) => filled($p) && ! str_contains(mb_strtolower($address), mb_strtolower((string) $p)))]);
+        $fullAddress = ClosedOrder::address($address, $order['kecamatan'] ?? null, $quote);
 
-        $stage = DB::transaction(function () use ($lead, $quote, $option, $fullAddress, $total, $actor, $by, $order, $payment) {
+        // An order already closed (a parcel, the shipping stage) or recorded with the same content is never written
+        // again: no second activity, no stage move, no payment instruction, no second Purchase (App\Ai\ClosedOrder).
+        $isi = ClosedOrder::content($quote->items, $fullAddress, $option->courier, $payment);
+
+        if (($refused = self::refused($lead, $isi, $order)) !== null) {
+            return $refused;
+        }
+
+        $stage = DB::transaction(function () use ($lead, $quote, $option, $fullAddress, $total, $actor, $by, $order, $payment, $isi) {
             $first = $quote->items[0];
 
             $lead->paymentFromChat = true;
@@ -106,7 +115,8 @@ class RecordOrder
                     // A shop that prices with Everpro sees where this price came from (the zone table when Everpro could not answer).
                     .(ShippingSettings::of($lead->tenant)->provider() === ShippingSettings::EVERPRO || $quote->source === ShippingSettings::EVERPRO ? '. Ongkir dari '.$quote->sourceLabel() : ''),
                 'meta' => ['ongkir' => $option->price, 'ongkir_normal' => $option->discount() > 0 ? $option->normalPrice : null, 'promo_ongkir' => $option->promo, 'total' => $total,
-                    'berat_kg' => $quote->billableKg, 'zona' => $quote->zone, 'pembayaran' => $payment, 'sumber_ongkir' => $quote->source, 'catatan_sumber_ongkir' => $quote->sourceNote],
+                    'berat_kg' => $quote->billableKg, 'zona' => $quote->zone, 'pembayaran' => $payment, 'sumber_ongkir' => $quote->source, 'catatan_sumber_ongkir' => $quote->sourceNote,
+                    'isi' => $isi] + (($order['pesanan_baru'] ?? false) === true ? ['pesanan_baru' => true] : []),
             ]);
 
             return $this->automation->applies() ? $this->automation->orderConfirmed($lead, $payment) : $this->moveToPayment($lead, $actor);
@@ -145,7 +155,12 @@ class RecordOrder
     private function draft(Lead $lead, array $order, ShippingQuote $quote, User $actor, string $by): array
     {
         $address = trim((string) ($order['alamat'] ?? ''));
-        $fullAddress = implode(', ', [$address, ...array_filter([$order['kecamatan'] ?? null, $quote->city, $quote->province], fn ($p) => filled($p) && ! str_contains(mb_strtolower($address), mb_strtolower((string) $p)))]);
+        $fullAddress = ClosedOrder::address($address, $order['kecamatan'] ?? null, $quote);
+
+        // A closed order's details are not written over by a draft.
+        if (ClosedOrder::closed($lead) && ($refused = self::refused($lead, ClosedOrder::content($quote->items, $fullAddress, null, $order['pembayaran'] ?? null), $order)) !== null) {
+            return $refused;
+        }
 
         $stage = DB::transaction(function () use ($lead, $order, $quote, $fullAddress, $actor, $by) {
             $lead->paymentFromChat = true;
@@ -177,6 +192,16 @@ class RecordOrder
             'pesan' => 'Data pesanan dicatat'.($stage ? ' dan lead dipindah ke tahap '.$stage : '').'. Menunggu konfirmasi pembeli.',
             'tahap' => $stage,
         ], fn ($v) => $v !== null);
+    }
+
+    /** Why the order is not written (App\Ai\ClosedOrder), or null to write it. */
+    private static function refused(Lead $lead, array $isi, array $order): ?array
+    {
+        return match (ClosedOrder::verdict($lead, $isi, ($order['pesanan_baru'] ?? false) === true)) {
+            ClosedOrder::SAME => ['status' => ClosedOrder::SAME, 'pesan' => ClosedOrder::SAME_RESULT],
+            ClosedOrder::CHANGE => ['status' => ClosedOrder::CHANGE, 'pesan' => ClosedOrder::CHANGE_RESULT],
+            default => null,
+        };
     }
 
     /** The address just written, split into its parts and placed, so "Buat resi" finds the kelurahan. */

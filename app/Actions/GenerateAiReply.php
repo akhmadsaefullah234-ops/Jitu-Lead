@@ -9,6 +9,7 @@ use App\Ai\AnswerMemory;
 use App\Ai\AnthropicClient;
 use App\Ai\AutoGate;
 use App\Ai\BuyerFacts;
+use App\Ai\ClosedOrder;
 use App\Ai\CodCheck;
 use App\Ai\ConversationHistory;
 use App\Ai\ConversationMemory;
@@ -265,6 +266,10 @@ class GenerateAiReply
         }
         $notes = [];
         $quote = null;
+        // An order already closed (a parcel, the shipping stage): never a COD check, a second record or a new summary
+        // (App\Ai\ClosedOrder). "Siap", "ok" are answered as a greeting; a change goes to CS.
+        $closed = $retail && $shop !== null && $lead !== null ? ClosedOrder::reason($lead) : null;
+        $shop?->buyerAcknowledges($ack);
         // A "yes" to the order summary just sent: the order is recorded here, and the reply never goes unsent.
         $confirmed = null;
         $fallback = null;
@@ -322,7 +327,11 @@ class GenerateAiReply
                     return $this->shippingToAdmin($inbound, $mode, [['result' => $result]]);
                 }
 
-                if (($result['status'] ?? null) !== 'tercatat') {
+                if (($result['status'] ?? null) === ClosedOrder::CHANGE) {
+                    return $this->handoffTo($inbound, (string) $shop->closedChange());
+                }
+
+                if (! in_array($result['status'] ?? null, ['tercatat', ClosedOrder::SAME], true)) {
                     $missing = OrderConfirmation::problem($result) ?? [];
                     $result = null;
 
@@ -332,14 +341,19 @@ class GenerateAiReply
                 }
             }
 
-            if ($result !== null) {
+            // The same order is already recorded: nothing is written and the model answers as usual.
+            if (($result['status'] ?? null) === ClosedOrder::SAME) {
+                $notes[] = ClosedOrder::SAME_RESULT;
+            } elseif ($result !== null) {
                 $confirmed = ['name' => ShopTools::RECORD, 'input' => $pending->input, 'result' => $result];
                 $notes[] = OrderConfirmation::recordedNote($result, (string) $pending->input['pembayaran'], PaymentInstructions::applies($tenant));
             } else {
                 $notes[] = OrderConfirmation::missingNote($missing);
             }
 
-            $fallback = OrderConfirmation::fallback($result, (string) ($pending->input['pembayaran'] ?? ''), $missing, $tenant);
+            if (($result['status'] ?? null) !== ClosedOrder::SAME) {
+                $fallback = OrderConfirmation::fallback($result, (string) ($pending->input['pembayaran'] ?? ''), $missing, $tenant);
+            }
         }
 
         // The message a form opens the chat with ("Halo admin, saya … mau order …"): the draft order is written from
@@ -378,6 +392,10 @@ class GenerateAiReply
 
         if ($codWaiting !== null && $confirmed === null) {
             $notes[] = CodCheck::WAITING_NOTE;
+        }
+
+        if ($closed !== null && $confirmed === null && $formOrder === null) {
+            $notes[] = sprintf(ClosedOrder::NOTE, $closed);
         }
 
         if ($handedOff !== []) {
@@ -486,6 +504,11 @@ class GenerateAiReply
             if ($confirmed === null && ($held = $shop?->checks() ?? []) !== []) {
                 return $this->sendCodCheck($inbound, $mode, $tenant, $lead, $held[array_key_last($held)], false, self::checkPreface($answer),
                     array_map(self::orderAction(...), $shop->orders()), true);
+            }
+
+            // catat_pesanan asked to change or cancel an order that is already closed: CS takes it, the AI changes nothing.
+            if (($why = $shop?->closedChange()) !== null && ReplySignals::handoff($calls) === null) {
+                return $this->handoffTo($inbound, $why, true);
             }
 
             if (ReplySignals::silent($calls) && $ack) {

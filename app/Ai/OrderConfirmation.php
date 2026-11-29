@@ -86,6 +86,12 @@ class OrderConfirmation
             return null;
         }
 
+        // An order already closed (a parcel, the shipping stage): an "ok" records nothing, not even to a check or summary sent
+        // after it. Only a new order the buyer started since (a draft written after it closed) can be agreed to.
+        if (ClosedOrder::closed($lead) && ! ClosedOrder::newOrderStarted($lead)) {
+            return null;
+        }
+
         $input = self::orderInput($tenant, $lead, (string) $summary->body, self::draftedOrder($inbound));
 
         $missing = array_keys(array_filter([
@@ -115,7 +121,9 @@ class OrderConfirmation
             return null;
         }
 
-        $input = array_diff_key(self::orderInput($tenant, $lead, '', null), ['pembayaran' => 1, 'kurir' => 1]) + ['status' => 'draft'];
+        // A new order form from a buyer whose earlier order is closed is a new order.
+        $input = array_diff_key(self::orderInput($tenant, $lead, '', null), ['pembayaran' => 1, 'kurir' => 1]) + ['status' => 'draft']
+            + (ClosedOrder::closed($lead) ? ['pesanan_baru' => true] : []);
         $result = $shop->run(ShopTools::RECORD, $input);
         $shop->forget();
 
@@ -151,6 +159,7 @@ class OrderConfirmation
             'kecamatan' => $draft['kecamatan'] ?? $destination['kecamatan'] ?? null,
             'kurir' => $draft['kurir'] ?? self::courier($tenant, $lead, $text),
             'pembayaran' => $draft['pembayaran'] ?? self::payment($lead, $text),
+            'pesanan_baru' => ($draft['pesanan_baru'] ?? false) === true ? true : null,
         ], fn ($v) => filled($v));
     }
 

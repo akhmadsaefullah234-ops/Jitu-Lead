@@ -231,11 +231,11 @@ class EverproStrictTest extends TestCase
         return $this->in(fn () => WaMessage::query()->where('direction', 'out')->orderBy('id')->pluck('body')->all());
     }
 
-    private function record(Lead $lead): array
+    private function record(Lead $lead, string $payment = 'cod'): array
     {
         return $this->in(fn () => app(RecordOrder::class)($lead->fresh(), [
             'items' => [['product_id' => $this->tas->id, 'varian' => 'Hitam', 'jumlah' => 1]], 'kota' => 'Kota Makassar', 'provinsi' => 'Sulawesi Selatan',
-            'alamat' => 'Jl. Nusantara No. 5, RT 002/RW 001, Kel. Bontorannu', 'status' => 'konfirmasi', 'pembayaran' => 'cod', 'nama' => 'Rina',
+            'alamat' => 'Jl. Nusantara No. 5, RT 002/RW 001, Kel. Bontorannu', 'status' => 'konfirmasi', 'pembayaran' => $payment, 'nama' => 'Rina',
         ], $this->shop->users()->first(), 'AI'));
     }
 
@@ -481,7 +481,7 @@ class EverproStrictTest extends TestCase
         $this->everproAccount();
         $this->source(true);
         $lead = $this->exactLead();
-        $this->assertSame('tercatat', $this->record($lead)['status']);
+        $this->assertSame('tercatat', $this->record($lead, 'transfer')['status']);
         $this->assertSame([41000, 'everpro'], $this->in(fn () => [$lead->fresh()->shipping_cost, $lead->fresh()->shipping_cost_source]));
 
         // The buyer changes the payment later while Everpro is down: the order is not blocked.

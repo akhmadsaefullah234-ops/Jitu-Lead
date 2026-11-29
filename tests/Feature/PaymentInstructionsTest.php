@@ -254,8 +254,9 @@ class PaymentInstructionsTest extends TestCase
         $this->assertStringContainsString('BCA 1234567890', $body);
         $this->assertStringNotContainsString('Mandiri', $body);
 
+        // A changed order (the same one is never recorded twice) gets the instruction again, with every account.
         $this->settings(['semua_rekening' => true]);
-        $this->record($lead);
+        $this->record($lead, ['items' => [['product_id' => $this->kaos->id, 'varian' => 'Hitam L', 'jumlah' => 3]]]);
         $body = (string) $this->outbound($lead)->where('origin', 'payment')->last()->body;
         $this->assertStringContainsString("- BCA 1234567890 a.n. Quicker Sport\n- Mandiri 1400012345678 a.n. Quicker Sport", $body);
         $this->assertStringNotContainsString('BRI', $body, 'an inactive account is never sent');

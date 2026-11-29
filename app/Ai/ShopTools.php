@@ -55,6 +55,12 @@ class ShopTools
     /** @var list<array> the COD orders held in this answer, for the system's check (catat_pesanan input) */
     private array $checks = [];
 
+    /** The buyer's last message only acknowledges ("siap", "ok", "terima kasih"): never a change to a closed order. */
+    private bool $ack = false;
+
+    /** Why a catat_pesanan of this answer asked to change a closed order (App\Ai\ClosedOrder): CS takes the chat. */
+    private ?string $closedChange = null;
+
     /** What the buyer wrote in this chat, when known: a courier is priced only when the buyer asked for it. */
     private ?string $buyerText = null;
 
@@ -80,6 +86,18 @@ class ShopTools
     {
         $this->holdsCod = true;
         $this->codWaiting = $waiting;
+    }
+
+    /** The buyer's last message is only an acknowledgement. */
+    public function buyerAcknowledges(bool $ack = true): void
+    {
+        $this->ack = $ack;
+    }
+
+    /** Set when this answer's catat_pesanan wanted to change or cancel an order that is already closed. */
+    public function closedChange(): ?string
+    {
+        return $this->closedChange;
     }
 
     /** @return list<array> the COD orders held in this answer, newest last */
@@ -137,6 +155,8 @@ class ShopTools
                         'alamat' => ['type' => 'string', 'description' => 'Alamat kirim lengkap: nama jalan, nomor rumah atau patokan, RT/RW (atau dusun), kelurahan.'],
                         'kurir' => ['type' => 'string', 'description' => 'Kurir yang diminta pembeli, persis seperti di hasil cek_ongkir. Kosongkan bila pembeli tidak menyebut kurir: kurir utama toko ('.$primary.') dipakai.'],
                         'pembayaran' => ['type' => 'string', 'enum' => self::PAYMENTS, 'description' => 'Cara bayar yang dipilih pembeli: transfer atau cod (bayar di tempat). Bawaan transfer.'],
+                        'pesanan_baru' => ['type' => 'boolean', 'description' => 'true HANYA bila pembeli yang pesanannya sudah tercatat/dikirim jelas memesan lagi (format order baru, tambahan unit di luar pesanan sebelumnya, '
+                            .'atau pesan lagi setelah pesanan selesai/batal). Bukan untuk mengubah pesanan yang sudah ada.'],
                     ],
                     'required' => ['items', 'kota', 'alamat', 'status'],
                 ],
@@ -179,6 +199,12 @@ class ShopTools
                 return ['status' => 'data_belum_lengkap', 'pesan' => $problem];
             }
 
+            // A closed order is not drafted again (nor written over).
+            if ($this->lead !== null && ClosedOrder::closed($this->lead)
+                && ($closed = $this->closedResult(ClosedOrder::content($quote->items, ClosedOrder::address((string) $input['alamat'], $input['kecamatan'] ?? null, $quote), null, $input['pembayaran'] ?? null), $input)) !== null) {
+                return $closed;
+            }
+
             $result = ['status' => 'draft_tercatat', 'pesan' => 'Data pesanan dicatat. Rangkum pesanannya dengan kurir '.($quote->options[0]->courier ?? 'utama toko')
                 .' lalu minta pembeli konfirmasi dan pilih cara bayar (transfer atau COD). Jangan menanyakan kurir.'];
 
@@ -207,6 +233,12 @@ class ShopTools
         // The way of paying as RecordOrder reads it: what the model passed, else what the lead already holds.
         $payment = in_array($input['pembayaran'] ?? null, self::PAYMENTS, true) ? $input['pembayaran'] : $this->lead?->payment_type;
 
+        // Already closed or recorded with the same content: no COD check, no second record, no stage move (App\Ai\ClosedOrder).
+        if ($this->lead !== null && ($closed = $this->closedResult(ClosedOrder::content($quote->items, ClosedOrder::address((string) $input['alamat'], $input['kecamatan'] ?? null, $quote),
+            $option->courier, $payment ?? 'transfer'), $input)) !== null) {
+            return $closed;
+        }
+
         if ($this->holdsCod && ! $checked && $payment === 'cod') {
             $this->checks[] = ['pembayaran' => 'cod'] + $input;
 
@@ -232,6 +264,20 @@ class ShopTools
         $this->orders[] = ['name' => $name, 'input' => $input, 'result' => $result];
 
         return $result;
+    }
+
+    /** The result for an order that must not be written (App\Ai\ClosedOrder::verdict), or null to go on. */
+    private function closedResult(array $isi, array $input): ?array
+    {
+        $verdict = ClosedOrder::verdict($this->lead, $isi, ($input['pesanan_baru'] ?? false) === true, $this->ack);
+
+        if ($verdict === ClosedOrder::CHANGE) {
+            $this->closedChange = 'Pembeli meminta perubahan atau pembatalan pesanan yang sudah closing ('.ClosedOrder::reason($this->lead).')';
+
+            return ['status' => ClosedOrder::CHANGE, 'pesan' => ClosedOrder::CHANGE_RESULT];
+        }
+
+        return $verdict === ClosedOrder::SAME ? ['status' => ClosedOrder::SAME, 'pesan' => ClosedOrder::SAME_RESULT] : null;
     }
 
     /**
@@ -276,6 +322,7 @@ class ShopTools
     {
         $this->orders = [];
         $this->checks = [];
+        $this->closedChange = null;
     }
 
     /** @return list<array{name: string, input: array, result: array}> the orders the AI recorded in this answer */
