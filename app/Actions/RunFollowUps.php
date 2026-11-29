@@ -2,6 +2,8 @@
 
 namespace App\Actions;
 
+use App\Ai\CodCheck;
+use App\Automation\RetailStages;
 use App\Billing\PlanLimits;
 use App\Enums\MessageStatus;
 use App\Enums\Role;
@@ -176,9 +178,17 @@ class RunFollowUps
         $conversation = WaConversation::query()->firstOrCreate(['lead_id' => $lead->getKey()], ['phone' => $lead->phone]);
 
         $reminds = $rule->kind === SurveyReminder::KIND;
+        // A COD order check waiting for its OK (App\Ai\CodCheck) in "Order masuk": the buyer's reply that asked for it
+        // does not stop the step, only a reply after the check does, and the step reminds them to answer OK/SESUAI.
+        $check = ! $reminds && CodCheck::applies($tenant) && (new RetailStages)->keyOf($lead->stage) === RetailStages::ORDER ? CodCheck::pending($lead) : null;
+        $quietSince = $this->quietSince($lead);
+
+        if ($check !== null && $check->created_at->greaterThan($quietSince)) {
+            $quietSince = $check->created_at;
+        }
 
         // A client who wrote back still gets the reminder of their survey; a sequence step stops.
-        if (! $reminds && $conversation->last_inbound_at !== null && $conversation->last_inbound_at->greaterThan($this->quietSince($lead))) {
+        if (! $reminds && $conversation->last_inbound_at !== null && $conversation->last_inbound_at->greaterThan($quietSince)) {
             return $this->log($rule, $lead, 'skipped', 'Lead sudah membalas');
         }
 
@@ -213,7 +223,7 @@ class RunFollowUps
             return $this->log($rule, $lead, 'skipped', 'Belum ada produk aktif untuk ditawarkan');
         }
 
-        $text = $this->renderer->render($rule->body, $lead, $actor, $tenant->name)['text'];
+        $text = $this->renderer->render($rule->body, $lead, $actor, $tenant->name)['text'].($check !== null ? "\n\n".CodCheck::REMINDER : '');
         $message = $this->send->from('follow_up')($conversation, $actor, $text);
 
         if ($message->status === MessageStatus::Failed) {

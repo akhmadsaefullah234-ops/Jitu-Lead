@@ -34,10 +34,42 @@ class OrderConfirmation
     /**
      * @param  array<string, mixed>  $input  catat_pesanan input, status konfirmasi
      * @param  list<string>  $missing  what the buyer still has to choose, in words
+     * @param  bool  $checkFirst  a COD order of a shop with the COD check on that has no OK to its check yet: the
+     *                            system's check (App\Ai\CodCheck) goes out instead, nothing is recorded
+     * @param  bool  $checked  the buyer's OK to the system's COD check: the order may be recorded
      */
-    public function __construct(public readonly array $input, public readonly array $missing) {}
+    public function __construct(public readonly array $input, public readonly array $missing, public readonly bool $checkFirst = false, public readonly bool $checked = false) {}
 
+    /**
+     * The order a "yes" agrees to. With "Konfirmasi ulang sebelum closing COD" on, a COD order is recordable only when
+     * this yes answers the system's check (CodCheck::verdict approved); any other yes (to the first summary, to an
+     * answer) is checkFirst. A transfer order is unchanged.
+     */
     public static function pending(Tenant $tenant, Lead $lead, WaMessage $inbound): ?self
+    {
+        if (CodCheck::applies($tenant) && ($check = CodCheck::pending($lead)) !== null
+            && CodCheck::verdict($lead, $inbound, trim((string) $inbound->body)) === 'approved') {
+            return new self(CodCheck::order($check), [], checked: true);
+        }
+
+        $order = self::summaryOrder($tenant, $lead, $inbound);
+
+        if ($order === null) {
+            return null;
+        }
+
+        [$input, $missing] = $order;
+
+        return new self($input, $missing, CodCheck::applies($tenant) && ($input['pembayaran'] ?? null) === 'cod');
+    }
+
+    /**
+     * The order the summary the chat just sent shows, and what it still lacks: null when the last message sent is no
+     * order summary (or a payment instruction), is older than three days, or an order was recorded since.
+     *
+     * @return array{0: array, 1: list<string>}|null
+     */
+    public static function summaryOrder(Tenant $tenant, Lead $lead, WaMessage $inbound): ?array
     {
         $summary = WaMessage::query()->where('conversation_id', $inbound->conversation_id)->where('direction', 'out')
             ->where('id', '<', $inbound->getKey())->latest('id')->first();
@@ -63,7 +95,7 @@ class OrderConfirmation
             'cara bayar' => blank($input['pembayaran'] ?? null),
         ]));
 
-        return new self($input + ['status' => 'konfirmasi'], $missing);
+        return [$input + ['status' => 'konfirmasi'], $missing];
     }
 
     /**

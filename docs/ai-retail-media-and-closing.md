@@ -11,6 +11,48 @@ The AI closes a COD order by itself, at any hour:
    (`catat_pesanan` with the status `konfirmasi`, through `RecordOrder`).
 3. A COD order moves to **Dikemas & dikirim** and a transfer order moves to **Menunggu pembayaran**.
 
+### Konfirmasi ulang sebelum closing COD (`App\Ai\CodCheck`, since 29-11-2026)
+
+A switch per agency on Pengaturan & Alat > Mode AI (`tenants.ai_settings.cod_check`, shops only). It is **off** for
+every agency, existing or new: no template, seeder, settings copy or migration sets it, and no tenant id is written
+in code. It was asked for Quicker Sport (tenant 7) and is turned on there by hand after the owner approves the deploy.
+With the switch off nothing above changes.
+
+With it on, a COD order needs two replies from the buyer. Transfer orders are not touched.
+
+1. The first message is unchanged (summary, shipping, total, address, the way of paying asked).
+2. A reply that picks COD records nothing. `CodCheck::compose` builds the check from the order and a fresh shipping
+   check: `*Konfirmasi pesanan*`, items, recipient, phone, full address, price, shipping (before the promo), the
+   shipping discount, `*Total bayar*`, `Pembayaran: *COD*`, and `CodCheck::CLOSING` word for word. Once it really goes
+   out (sent automatically, or sent by an agent from the Draf suggestion), the lead gets the activity
+   `order_check_sent` with the message id and the order it shows.
+3. Only an OK/SESUAI (`ReplySignals::confirmation`, also "ok COD") written after that message, with the check being
+   the last thing the chat sent, records the order (`CodCheck::verdict` = approved). Then the lead moves, the
+   automatic waybill and the Purchase event follow as before.
+
+The guard is in code, not only in the prompt:
+
+- `ShopTools::run(catat_pesanan, status konfirmasi)` holds every COD order in `checks()` instead of recording it
+  (result `menunggu_konfirmasi_cod`); `GenerateAiReply` then sends the system's check instead of the model's words
+  (a short answer to a question may stay in front, `checkPreface`). Only the approved OK runs it with `$checked`.
+- `OrderConfirmation::pending` returns `checkFirst` for a COD order without an approved OK (an "ok" to the first
+  summary), so the check goes out and nothing is recorded.
+- A reply that only picks COD ("Cod", "COD ok", "sesuai, COD", `CodCheck::choosesCod`) gets the check without
+  calling the model, so a failing model never blocks it; a longer COD reply falls back to the same check when the
+  model fails or answers nothing.
+- A question while a check waits is answered with `CodCheck::REMINDER` added. An "ok" after anything other than the
+  check is `resend`: the short check goes out again. An "ok" after unanswered buyer messages (an address change) goes
+  to the model, which asks for a new check through `catat_pesanan`. A changed draft order while a check waits also
+  gets a new check.
+- Moving to transfer while a check waits writes `order_check_cancelled`; the transfer flow is the old one. Transfer
+  to COD before paying gets a check.
+- A "konfirmasi admin" zone still goes to a person, without a check.
+- The "Order masuk" follow-up of a lead whose check waits is not stopped by the reply that asked for the check, and
+  ends with `CodCheck::REMINDER`.
+- The check and the reply that closes its order may go beyond `MAX_AUTO_PER_HOUR` by `CodCheck::EXTRA_PER_HOUR` (3).
+
+Tests: `tests/Feature/CodCheckTest.php`.
+
 No step depends on the time of day. The only setting that holds AI replies is Arahan AI > Jam malam, which is off unless
 the agency turns it on.
 

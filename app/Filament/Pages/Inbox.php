@@ -7,6 +7,7 @@ use App\Actions\LearnFromReply;
 use App\Actions\SendLibraryItem;
 use App\Actions\SendWhatsAppMessage;
 use App\Ai\AiSettings;
+use App\Ai\CodCheck;
 use App\Ai\LeadQuote;
 use App\Automation\StageAutomation;
 use App\Automation\StageAutomationSettings;
@@ -219,6 +220,11 @@ class Inbox extends Page
             $outcome = $action['outcome'] ?? [];
             if (($action['type'] ?? null) === 'product') {
                 Notification::make()->title('Produk lead diperbarui')->body($outcome['pesan'] ?? null)->success()->send();
+
+                continue;
+            }
+            if (($action['type'] ?? null) === CodCheck::ACTION) {
+                Notification::make()->title('Konfirmasi pesanan COD dikirim')->body('Pesanan dicatat setelah pembeli membalas OK/SESUAI.')->success()->send();
 
                 continue;
             }
