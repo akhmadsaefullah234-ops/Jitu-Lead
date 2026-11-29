@@ -14,6 +14,7 @@ use App\Filament\Pages\TrackingSettings;
 use App\Jobs\SendConversionEvents;
 use App\Models\ConversionEvent;
 use App\Models\Lead;
+use App\Models\LostReason;
 use App\Models\Property;
 use App\Models\Stage;
 use App\Models\Tenant;
@@ -223,6 +224,38 @@ class PipelineConversionsTest extends TestCase
         $this->assertTrue($this->in(fn () => TrackingSetting::current()->last_results['meta']['ok']));
     }
 
+    public function test_the_same_order_recorded_twice_never_sends_a_second_purchase(): void
+    {
+        $this->tracking();
+        $lead = $this->lead();
+        $order = fn (string $body, array $meta = []) => $this->in(fn () => $lead->activities()->create(['type' => 'order_recorded', 'body' => $body, 'meta' => $meta]));
+
+        // Before Prompt S: the same order recorded again (by AI, then by an agent), the lead back and into shipping again.
+        $first = $order('Pesanan dicatat oleh AI: Kaos Lari Hitam x2. Ongkir JNE REG Rp 62.000, total Rp 240.000. Bayar di tempat (COD)');
+        $this->move($lead, 'Dikemas & dikirim');
+        $order('Pesanan dicatat oleh agen: Kaos Lari Hitam x2. Ongkir JNE REG Rp 62.000, total Rp 240.000. Bayar di tempat (COD)');
+        $this->move($lead, 'Order masuk');
+        $this->move($lead, 'Dikemas & dikirim');
+
+        // From now on the content is compared: the same items and address, written another way.
+        $isi = ['items' => [[1, 'hitam', 2]], 'alamat' => 'jl mawar 5 bekasi', 'kurir' => 'jne reg', 'bayar' => 'cod'];
+        $body = 'Pesanan dicatat oleh AI: Kaos Lari Hitam x2. Ongkir JNE REG Rp 62.000, total Rp 240.000. Bayar di tempat (COD)';
+        $order($body, ['isi' => $isi]);
+        $order($body, ['isi' => ['alamat' => 'jl mawar 5'] + $isi]);
+        $this->move($lead, 'Order masuk');
+        $this->move($lead, 'Dikemas & dikirim');
+
+        $purchases = array_values(array_filter(array_column($this->metaEvents(), 'event_id'), fn ($id) => str_contains($id, 'Purchase')));
+        $this->assertSame(['lead-'.$lead->getKey().'-Purchase-'.$first->getKey()], $purchases);
+
+        // After "Batal" the same order is a new purchase.
+        $this->in(fn () => app(MoveLeadToStage::class)($lead->fresh(), Stage::query()->findOrFail($this->stageId('Batal')), $this->adminOf($this->shop),
+            ['lost_reason_id' => LostReason::query()->value('id') ?? LostReason::query()->create(['name' => 'Batal pesan'])->getKey()]));
+        $again = $order($body, ['isi' => $isi]);
+        $this->move($lead, 'Dikemas & dikirim');
+        $this->assertSame('lead-'.$lead->getKey().'-Purchase-'.$again->getKey(), collect($this->metaEvents())->last()['event_id']);
+    }
+
     public function test_without_an_order_the_value_is_the_lead_products_price_and_a_new_order_may_purchase_again(): void
     {
         $this->tracking();
@@ -232,12 +265,12 @@ class PipelineConversionsTest extends TestCase
         $this->move($lead, 'Order masuk');
         $this->assertSame([349000, [(string) $raket->getKey()], 1], [$this->metaEvents()[0]['custom_data']['value'], $this->metaEvents()[0]['custom_data']['content_ids'], $this->metaEvents()[0]['custom_data']['num_items']]);
 
-        $order = fn () => $this->in(fn () => $lead->activities()->create(['type' => 'order_recorded', 'body' => 'Pesanan']));
-        $first = $order();
+        $order = fn (string $body) => $this->in(fn () => $lead->activities()->create(['type' => 'order_recorded', 'body' => $body]));
+        $first = $order('Pesanan dicatat oleh AI: Raket Capra Pro x1');
         $this->move($lead, 'Dikemas & dikirim');
         $this->move($lead, 'Tanya produk');
         $this->move($lead, 'Dikemas & dikirim');
-        $second = $order();
+        $second = $order('Pesanan dicatat oleh AI: Raket Capra Pro x2');
         $this->move($lead, 'Tanya produk');
         $this->move($lead, 'Dikemas & dikirim');
 

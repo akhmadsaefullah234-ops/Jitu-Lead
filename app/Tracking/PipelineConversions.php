@@ -2,6 +2,7 @@
 
 namespace App\Tracking;
 
+use App\Ai\ClosedOrder;
 use App\Automation\DigitalStages;
 use App\Automation\RetailStages;
 use App\Enums\Interest;
@@ -10,7 +11,6 @@ use App\Enums\StageType;
 use App\Jobs\SendConversionEvents;
 use App\Models\ConversionEvent;
 use App\Models\Lead;
-use App\Models\LeadActivity;
 use App\Models\Stage;
 use App\Models\Tenant;
 use App\Models\TrackingSetting;
@@ -174,12 +174,14 @@ class PipelineConversions
         }
     }
 
-    /** "lead-12-Lead"; a Purchase carries its order or digital purchase ("lead-12-Purchase-345") so a new one counts again. */
+    /**
+     * "lead-12-Lead"; a Purchase carries its order or digital purchase ("lead-12-Purchase-345") so a new one counts
+     * again. An order recorded twice with the same content keeps the first one's number (App\Ai\ClosedOrder), so
+     * Meta never gets a second Purchase for it.
+     */
     public static function eventId(Lead $lead, string $event): string
     {
-        $order = $event === 'Purchase'
-            ? LeadActivity::query()->where('lead_id', $lead->getKey())->whereIn('type', ['order_recorded', 'purchase_recorded'])->max('id')
-            : null;
+        $order = $event === 'Purchase' ? ClosedOrder::purchaseOrderId($lead) : null;
 
         return 'lead-'.$lead->getKey().'-'.$event.($order ? '-'.$order : '');
     }

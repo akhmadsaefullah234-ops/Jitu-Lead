@@ -81,7 +81,19 @@ final class CodCheck
 
         $after = LeadActivity::query()->where('lead_id', $lead->getKey())->whereIn('type', ['order_recorded', self::CANCELLED])->where('id', '>', $check->getKey())->exists();
 
-        return $after ? null : $check;
+        if ($after) {
+            return null;
+        }
+
+        // The order closed another way after the check went out (a parcel booked or linked, CS moved the lead to
+        // shipping): the check no longer counts, and nothing it shows is recorded (App\Ai\ClosedOrder).
+        if (($closedAt = ClosedOrder::closedAt($lead)) !== null && $closedAt->gte($check->created_at)) {
+            self::cancel($lead, 'pesanan sudah closing ('.ClosedOrder::reason($lead).')');
+
+            return null;
+        }
+
+        return $check;
     }
 
     /**
@@ -285,6 +297,11 @@ final class CodCheck
     /** Writes the check onto the lead, with the message it went out in: the last message the chat sent. */
     public static function apply(Lead $lead, array $action): array
     {
+        // Closed meanwhile (a draft sent later, a parcel booked in between): no check waits for this order.
+        if (ClosedOrder::closed($lead) && ($action['input']['pesanan_baru'] ?? false) !== true) {
+            return ['status' => ClosedOrder::SAME, 'pesan' => 'Pesanan sudah closing; konfirmasi COD tidak dicatat.'];
+        }
+
         $messageId = WaMessage::query()->where('conversation_id', $lead->conversation()->value('id'))->where('direction', 'out')->max('id');
 
         $lead->activities()->create([
