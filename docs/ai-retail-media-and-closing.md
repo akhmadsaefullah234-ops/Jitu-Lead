@@ -121,3 +121,30 @@ The shop prompt has the rule `MediaRequest::RULE` whenever the shop has library 
 The model sees at most 30 library items (`GenerateAiReply::MAX_LIBRARY_ITEMS`). For a shop, the items of the chat's
 product come first (`MediaRequest::rank`, out of the first 300 active items). That way a large library still shows
 the product's own photos. A shop with 30 items or fewer sees the same list as before.
+
+## The address check and the order form's RT/RW (Prompt U, lead #1216)
+
+The order form writes the buyer's own RT/RW box after "RT/RW " (`FormFields::address`). The AI's check only knew two
+numbers after it, so "RT/RW 1 rw 02" was refused: the form's draft order was not written, and "Cod" got a request for
+the whole address. Now:
+
+- `AddressCheck::rtRw` reads an RT/RW the way buyers type it and writes it one way: "1 rw 02" → 001/002,
+  "RT/RW RT 22" → 022, "RT.02/ RW. 43" → 002/043, "003/\001" → 003/001, "O2/03" → 002/003 (the letter O as a zero),
+  an RT alone ("001", "8", "36") and four digits "0605" → 006/005. Empty, "-", 0 and 000/000 are still no RT/RW.
+  `hasRtRw`, `textHasRtRw` (also "RT/RW <box>" in a text, `RT_RW_LABELLED`) and the form all use it.
+- A house number or landmark typed in the RT/RW box ("No 31", "No. 12 samping KTR pos") is not an RT/RW:
+  `AddressCheck::houseInRtRw` counts it as the house number or landmark, and the form writes it without "RT/RW".
+- An address with parts (`shipping_address_parts`, from the form or the chat) is judged by its parts, with the rule
+  of the lead list, Buat resi and resi otomatis (`AddressCheck::leadNeedsLandmark`): `ShopTools::addressParts` gives
+  the lead's parts when the order goes to the lead's address, `ShopTools::addressGap` judges it. catat_pesanan,
+  the COD check (`CodCheck::compose`) and the form's draft (`OrderConfirmation::fromForm`) all go through it. An
+  address typed in the chat without parts keeps the AI's text rule.
+- The form (`FormFields::prepare`) tidies the RT/RW box on submit and never refuses a buyer for how it is written;
+  "landmark_if_no_rt" still refuses only an empty or zero RT/RW without a house number or landmark.
+- When only a part is missing, only that part is asked: the tool result says `ShopTools::ASK_RT_RW` or
+  `ASK_LANDMARK` with `bagian` (`rt_rw`, `landmark`), `OrderConfirmation::problem` turns it into "RT/RW" or "nomor
+  rumah atau patokan", and the system's reply is `OrderConfirmation::askPart` ("RT/RW-nya berapa kak? Kalau tidak
+  ada RT/RW, boleh nomor rumah atau patokannya."). A form whose address lacks that part gets no draft; its first
+  message is the summary with that question and the way of paying (`OrderConfirmation::FORM_GAP_NOTE`).
+
+Tests: `tests/Feature/FormRtRwTest.php`.

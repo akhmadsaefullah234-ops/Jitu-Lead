@@ -359,11 +359,12 @@ class GenerateAiReply
         // The message a form opens the chat with ("Halo admin, saya … mau order …"): the draft order is written from
         // what the form saved, not left to the model, and the buyer gets the summary even when the model fails.
         $formOrder = null;
+        $formQuote = null;
 
         if ($retail && $shop !== null && $lead !== null && $fallback === null && ! $ack && app(ChatShippingDetails::class)->fromForm($text)
             && ($form = OrderConfirmation::fromForm($tenant, $lead, $shop, $products)) !== null) {
-            [$formOrder, $fallback, $formQuote] = $form;
-            $notes[] = OrderConfirmation::DRAFT_NOTE;
+            // A form address missing one part (its RT/RW) drafts nothing: the first message asks that part and the way of paying.
+            [$formOrder, $fallback, $formQuote, $notes[]] = $form;
         }
 
         // What the server can already price: the address the buyer filled in, or a city named on its own.
@@ -382,7 +383,7 @@ class GenerateAiReply
         }
 
         // The prices the form summary used are the ones the answer is checked against.
-        if ($formOrder !== null && $quote === null) {
+        if ($formQuote !== null && $quote === null) {
             $quote = $formQuote;
         }
 

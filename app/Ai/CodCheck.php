@@ -247,8 +247,12 @@ final class CodCheck
 
         $address = trim((string) ($input['alamat'] ?? ''));
 
-        if ($address === '' || ($problem = ShopTools::addressProblem($address)) !== null) {
-            return ['status' => 'alamat_belum_lengkap', 'result' => ['status' => 'alamat_belum_lengkap', 'pesan' => $problem ?? 'Tanyakan alamat kirim lengkap.']];
+        // The address is judged like the lead list's (its form parts, App\Leads\AddressCheck); a missing RT/RW is asked alone.
+        $gap = $address === '' ? null : ShopTools::addressGap($address, ShopTools::addressParts($lead, $address));
+
+        if ($address === '' || $gap !== null) {
+            return ['status' => 'alamat_belum_lengkap', 'result' => array_filter(['status' => 'alamat_belum_lengkap',
+                'pesan' => $address === '' ? 'Tanyakan alamat kirim lengkap.' : ShopTools::addressProblem($address, ShopTools::addressParts($lead, $address)), 'bagian' => $gap])];
         }
 
         $subtotal = $quote->subtotal();

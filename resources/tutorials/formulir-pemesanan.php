@@ -50,6 +50,10 @@ return [
             'shot' => ['page' => '/f/toko-demo/order-tas-raket', 'mobile' => true],
         ],
     ],
-    'tips' => ['Formulir punya kolom jebakan tersembunyi dan penanda waktu isi. Kiriman robot ditolak. Kiriman yang meragukan tetap disimpan dengan tanda "Dicurigai spam", supaya pembeli sungguhan tidak hilang.'],
+    'tips' => [
+        'Formulir punya kolom jebakan tersembunyi dan penanda waktu isi. Kiriman robot ditolak. Kiriman yang meragukan tetap disimpan dengan tanda "Dicurigai spam", supaya pembeli sungguhan tidak hilang.',
+        'Isian RT/RW dirapikan saat formulir dikirim: "1 rw 02" menjadi 001/002, "O2/03" menjadi 002/003, "8" menjadi 008 (RT saja), "0605" menjadi 006/005. Bila pembeli menulis nomor rumah atau patokan di kotak RT/RW (mis. "No 31"), isian itu dibaca sebagai nomor rumah, dan formulir tidak ditolak karenanya.',
+        'Bila alamat memang kurang (tanpa RT/RW dan tanpa nomor rumah atau patokan), pesan rincian pertama dan balasan AI hanya menanyakan bagian itu ("RT/RW-nya berapa kak? Kalau tidak ada RT/RW, boleh nomor rumah atau patokannya."), bukan seluruh alamat.',
+    ],
     'perhatian' => ['Pilihan COD atau transfer tidak wajib ada di formulir. Bila kolom Pembayaran dihapus, cara bayar ditanyakan di chat.'],
 ];

@@ -774,8 +774,9 @@ class FormFields
                     if ($oneOf = self::addressRules($f)) {
                         $rules[$name][] = function (string $attribute, mixed $value, Closure $fail) use ($oneOf) {
                             foreach ($oneOf as [$pair, $message, $withoutRt]) {
-                                // "landmark_if_no_rt": only an address without a real RT/RW (empty, 0, 000/000).
-                                if ($withoutRt && is_array($value) && AddressCheck::hasRtRw($value['rt_rw'] ?? null)) {
+                                // "landmark_if_no_rt": only an address without an RT/RW (empty, 0, 000/000). A box holding any
+                                // other number ("No 31") passes: the lead is judged later (AddressCheck), the buyer is not refused.
+                                if ($withoutRt && is_array($value) && is_scalar($value['rt_rw'] ?? null) && preg_match('/[1-9]/', (string) $value['rt_rw']) === 1) {
                                     continue;
                                 }
                                 if (! array_filter($pair, fn ($p) => is_array($value) && is_scalar($value[$p] ?? null) && trim((string) $value[$p]) !== '')) {
@@ -835,27 +836,36 @@ class FormFields
     }
 
     /**
-     * The visitor's f[...] input made ready for validation: with the RT/RW | dusun choice, the box not chosen is
-     * emptied, and an RT/RW of only zeros ("0", "00", "000/000") counts as none.
+     * The visitor's f[...] input made ready for validation: the RT/RW box written the one way ("1 rw 02" becomes
+     * "001/002", "O2/03" "002/003", "8" "008", App\Leads\AddressCheck::rtRw); with the RT/RW | dusun choice, the box
+     * not chosen is emptied, and an RT/RW of only zeros ("0", "00", "000/000") counts as none. Anything else typed
+     * in the box ("No 31") is kept as typed, so no buyer is turned away for it.
      *
      * @param  list<array<string, mixed>>  $fields
      */
     public static function prepare(array $fields, array $input): array
     {
         foreach ($fields as $f) {
-            if ($f['type'] !== 'address' || ! self::rtChoice($f) || ! is_array($input[$f['key']] ?? null)) {
+            if ($f['type'] !== 'address' || ! is_array($input[$f['key']] ?? null)) {
                 continue;
             }
 
             $value = $input[$f['key']];
-            $kind = ($value['rt_kind'] ?? null) === 'dusun' ? 'dusun' : 'rt';
-            $value['rt_kind'] = $kind;
 
-            if ($kind === 'dusun' || ! AddressCheck::hasRtRw($value['rt_rw'] ?? null)) {
-                $value['rt_rw'] = '';
+            if (is_scalar($value['rt_rw'] ?? null) && ($rtRw = AddressCheck::rtRw($value['rt_rw'])) !== null) {
+                $value['rt_rw'] = $rtRw;
             }
-            if ($kind === 'rt') {
-                $value['dusun'] = '';
+
+            if (self::rtChoice($f)) {
+                $kind = ($value['rt_kind'] ?? null) === 'dusun' ? 'dusun' : 'rt';
+                $value['rt_kind'] = $kind;
+
+                if ($kind === 'dusun' || ! is_scalar($value['rt_rw'] ?? null) || preg_match('/[1-9]/', (string) $value['rt_rw']) !== 1) {
+                    $value['rt_rw'] = '';
+                }
+                if ($kind === 'rt') {
+                    $value['dusun'] = '';
+                }
             }
 
             $input[$f['key']] = $value;
@@ -1129,7 +1139,8 @@ class FormFields
         $pieces = array_filter([
             $get('street'),
             $get('house') !== '' ? (preg_match('/^\d/', $get('house')) ? 'No. '.$get('house') : $get('house')) : '',
-            $get('rt_rw') !== '' ? 'RT/RW '.$get('rt_rw') : '',
+            // A house number or landmark typed in the RT/RW box ("No 31") is written as itself, not as an RT/RW.
+            $get('rt_rw') !== '' ? (AddressCheck::houseInRtRw($get('rt_rw')) ? $get('rt_rw') : 'RT/RW '.$get('rt_rw')) : '',
             $get('dusun') !== '' ? (preg_match('/^(dusun|dsn\.?|kampung|kp\.?)\s/i', $get('dusun')) ? $get('dusun') : 'Dusun '.$get('dusun')) : '',
             $get('landmark') !== '' ? '('.$get('landmark').')' : '',
             $get('kelurahan') !== '' ? $villagePrefix.' '.$get('kelurahan') : '',
