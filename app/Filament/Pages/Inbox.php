@@ -6,11 +6,8 @@ use App\Actions\GenerateAiReply;
 use App\Actions\LearnFromReply;
 use App\Actions\SendLibraryItem;
 use App\Actions\SendWhatsAppMessage;
-use App\Ai\AdminFacts;
 use App\Ai\AiSettings;
 use App\Ai\CodCheck;
-use App\Ai\CsHold;
-use App\Ai\DuplicateOrder;
 use App\Ai\LeadQuote;
 use App\Automation\StageAutomation;
 use App\Automation\StageAutomationSettings;
@@ -155,7 +152,6 @@ class Inbox extends Page
             ->when($search !== '', fn ($q) => $q->whereIn('lead_id', LeadSearch::apply(LeadResource::getEloquentQuery(), $search, ['name' => 'leads.name', 'email' => 'leads.email', 'phone' => 'leads.phone'])->select('leads.id')))
             ->when($filter === 'closing', fn ($q) => $q->whereIn('lead_id', array_keys($waiting)))
             ->with(['lead', 'lead.owner:id,name', 'lead.property:id,name', 'latestMessage'])->orderByDesc('last_message_at')->limit(100)->get();
-        $retail = app(CurrentTenant::class)->get()?->industry()->key === 'retail';
         $closings = $shipping ? InboxShipping::closings($conversations->pluck('lead')->push($conversation?->lead)) : [];
 
         return [
@@ -172,11 +168,6 @@ class Inbox extends Page
             'decision' => $decision,
             'aiMode' => $conversation?->lastInboundChannel?->ai_mode,
             'aiPausedUntil' => $conversation?->aiPaused() ? $conversation->ai_paused_until : null,
-            // Prompt AD: the admin's order details the AI uses; Prompt AB: a buyer's yes to record, a possible duplicate lead.
-            'adminFacts' => $retail && $conversation?->lead ? AdminFacts::current($conversation->lead) : null,
-            'duplicateOf' => $retail && $conversation?->lead ? DuplicateOrder::blocking($conversation->lead) : null,
-            'agreedMarks' => $retail ? AdminFacts::waitingRecord($conversations->pluck('lead_id')->push($conversation?->lead_id)) : [],
-            'duplicateMarks' => $retail ? DuplicateOrder::marks($conversations->pluck('lead_id')->push($conversation?->lead_id)) : [],
             'aiDraft' => $conversation ? AiDraft::query()->where('conversation_id', $conversation->getKey())->whereIn('status', [AiDraft::PENDING, AiDraft::HANDOFF])->latest('id')->first() : null,
         ];
     }
@@ -281,33 +272,6 @@ class Inbox extends Page
         if (trim($this->draft) !== '') {
             $this->current()?->pauseAiFor(config('whatsapp.ai_typing_pause_seconds'));
         }
-    }
-
-    /** "Batalkan": the AI stops using the admin's order details (it reads the order again from the chat). */
-    public function cancelAdminFacts(): void
-    {
-        $lead = $this->current()?->lead;
-
-        if ($lead === null) {
-            return;
-        }
-
-        AdminFacts::cancel($lead, auth()->user());
-        Notification::make()->title('Rincian dari admin tidak dipakai AI lagi')->body('AI kembali membaca pesanan dari chat. Rincian baru dari admin akan dipakai lagi.')->success()->send();
-    }
-
-    /** "Serahkan kembali ke AI": the possible duplicate is the AI's again from the next message. */
-    public function releaseToAi(): void
-    {
-        $lead = $this->current()?->lead;
-
-        if ($lead === null) {
-            return;
-        }
-
-        CsHold::release($lead, auth()->user());
-        $this->markAiDraft($this->current(), AiDraft::DISCARDED);
-        Notification::make()->title('Chat diserahkan kembali ke AI')->body('AI menjawab lagi mulai pesan pembeli berikutnya.')->success()->send();
     }
 
     public function useAiDraft(int $id): void

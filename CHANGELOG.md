@@ -4,32 +4,20 @@
 
 ### JITU LEAD
 
-* Ongkir "Hubungkan resi" dan log gateway (Prompt AC, 30-11-2026, susulan #154): kolom Ongkir tidak lagi diisi dari
-  tarif penyedia (shipment_price Everpro, sebelum diskon, mis. Rp44.000 padahal pembeli membayar Rp14.000). Urutan
-  isian: ongkir dari rincian admin yang disetujui pembeli (diskon ongkir dikurangkan sekali), ongkir lead, total
-  pesanan dikurangi harga katalog x jumlah bila Rp0 sampai tarif penyedia, selain itu kosong. Tarif penyedia hanya
-  tampil sebagai keterangan di bawah kolom. Gateway WhatsApp tidak lagi mencetak objek sesi Signal (SessionEntry,
-  kunci) dari console pustaka; logger Baileys hanya membawa teks pendek tersaring; log status koneksi, kesalahan,
-  dan kegagalan webhook tetap, ditambah "sesi WhatsApp tersambung". Data sesi tidak diubah. Belum di-deploy.
+* Kembali ke alur sebelum #154, dengan satu perbaikan (Prompt AE, 30-11-2026, lead #1251, menggantikan Prompt AB
+  dan AD): perubahan aplikasi #154 (AI diam saat CS menangani, `CsHold`, "Kemungkinan ganda", isian rincian di
+  "Hubungkan resi", setelan `cs_hold_hours`), #155 (`AdminFacts`, penanda [AI]/[Admin] di riwayat) dan bagian ongkir
+  "Hubungkan resi" dari #156 dikembalikan ke `74f86b5`. Perbaikannya (`App\Ai\AdminAmounts`): bila admin (Inbox atau HP)
+  sudah menulis ongkir atau total di chat setelah pesanan dimulai dan pesanan belum dicatat/berresi, AI tidak lagi
+  mengirim "ongkir sedang dicek" dan tidak menyerahkan chat ulang karena ongkir/tujuan; balasan setuju ("iya sudah
+  sesuai", "ok") dijawab sekali "Baik kak, pesanannya kami proses ya 🙏"; pesan lain dijawab biasa tanpa cek ongkir,
+  dan balasan dengan ongkir/total berbeda dari angka admin tidak dikirim (diserahkan ke CS). Berakhir saat pesanan
+  dicatat/berresi atau pembeli memulai pesanan baru. Tanpa migrasi, layar, setelan, atau tanda baru. Belum di-deploy.
 
-* AI melanjutkan chat dengan memahami pesan admin, bukan diam (Prompt AD, 30-11-2026, menggantikan perilaku diam
-  Prompt AB, lead #1251): riwayat dan ringkasan memori menandai pengirim [AI], [Admin], [Otomatis] (penanda tidak
-  terkirim ke pembeli). Rincian yang ditulis admin (ongkir, diskon, total, cara bayar, produk, varian) menjadi fakta
-  pesanan yang berlaku dan tersimpan beserta pesannya; selama berlaku server dan AI tidak menghitung ulang ongkir, tidak
-  merangkum dengan angka lain, tidak mengirim "ongkir sedang dicek", dan tidak menyerahkan ulang soal ongkir. Pesan admin
-  terbaru menang. Jeda setelah pesan admin mengikuti "AI diam setelah balasan agen"; fakta tidak kedaluwarsa oleh waktu
-  dan berakhir saat pesanan tercatat/berresi, dibatalkan, pesanan baru, atau ditekan "Batalkan" di Inbox. Pembeli setuju
-  mendapat satu balasan pendek, tanda "Pembeli setuju" dan notifikasi CS (CS yang mencatat); pertanyaan dijawab dengan
-  angka admin; perubahan, tawar, keluhan diserahkan ke CS; janji cek admin tidak dikarang. Setelan "Batas CS menangani
-  pesanan" dihapus. Belum di-deploy.
-
-* AI tidak membalas lagi setelah CS merinci pesanan (Prompt AB, 30-11-2026, lead #1251): setelah AI menyerahkan
-  pesanan ke CS karena ongkir/tujuan dan CS membalas, atau CS menulis rincian dengan total, AI tidak mengirim apa pun
-  sampai CS menekan "Serahkan kembali ke AI" di Inbox, pesanan ditutup lalu ada pesanan baru, atau lewat batas Arahan AI
-  (bawaan 24 jam sejak pesan CS terakhir). "Ongkir sedang dicek" paling banyak sekali per serah-terima. Pembeli yang
-  menyetujui rincian CS ditandai "Pembeli menyetujui, catat pesanan" dengan notifikasi CS dan total sebagai usulan di
-  Hubungkan resi. Hubungkan resi pada lead tanpa pesanan meminta produk, ongkir, total dan menyimpannya sebelum Purchase.
-  Lead kedua dari nomor lain dengan nama dan alamat sama ditandai "Kemungkinan ganda"; AI tidak memprosesnya tanpa CS.
+* Log gateway (Prompt AC, 30-11-2026, bagian yang dipertahankan): gateway WhatsApp tidak lagi mencetak objek sesi
+  Signal (SessionEntry, kunci) dari console pustaka; logger Baileys hanya membawa teks pendek tersaring; log status
+  koneksi, kesalahan, dan kegagalan webhook tetap, ditambah "sesi WhatsApp tersambung". Data sesi tidak diubah.
+  Belum di-deploy.
 
 * Toko online tahap 1 (Prompt AA, 30-11-2026): etalase per agensi di subdomain bawaan atau domain sendiri (saklar
   bawaan mati, hanya pengelola yang menyalakan di /admin > Agensi > Toko online); beranda, kategori, produk dengan foto,

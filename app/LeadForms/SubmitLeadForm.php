@@ -3,7 +3,6 @@
 namespace App\LeadForms;
 
 use App\Actions\RegisterLead;
-use App\Ai\DuplicateOrder;
 use App\Automation\StageAutomation;
 use App\Catalog\ProductMatcher;
 use App\Jobs\SendConversionEvents;
@@ -85,15 +84,6 @@ class SubmitLeadForm
             PipelineConversions::rememberBrowserIds($lead, $data);
         }
         $this->orderIn($lead, $result);
-
-        // The same name and address as a recent lead from another number (Prompt AB): marked, never merged.
-        if ($tenant->industry()->key === 'retail') {
-            try {
-                DuplicateOrder::flag($lead->refresh());
-            } catch (Throwable $e) {
-                report($e);
-            }
-        }
 
         if ($created) {
             try {

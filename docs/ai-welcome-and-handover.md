@@ -45,62 +45,26 @@ Typing in the Inbox still pauses the AI for `whatsapp.ai_typing_pause_seconds` (
 While a chat is paused (`wa_conversations.ai_paused_until`), an automatic answer is kept as a pending suggestion in the
 Inbox with the reason "Agen sedang membalas chat ini, AI tidak mengirim sendiri" and is not sent.
 
-## The chat as the AI reads it, and the admin's order details (shops, Prompt AD)
+### Shipping cost or total already written by an admin (shops)
 
-Every message of ours in the history (`App\Ai\ConversationHistory`) and in the chat summary
-(`App\Ai\ConversationMemory`) is marked by its sender: `[AI]` (origin `ai`), `[Admin]` (Inbox origin `agent`, the
-phone, or an Inbox message from before origins were kept) or `[Otomatis]` (welcome, follow-ups, shipping notices,
-payment instructions, the resi message of Otomatisasi tahap). The model is told the newest `[Admin]` message wins. The
-marks are taken out of an answer before it is sent (`ConversationHistory::unmark`).
+When a person (Inbox `origin = 'agent'`, or the phone `from_phone`) wrote a message naming "ongkir" or "total" with an
+amount after the current order started, and the order is not recorded and has no parcel or shipping stage
+(`App\Ai\AdminAmounts`, Prompt AE, lead #1251):
 
-`App\Ai\AdminFacts` (lead #1251, 30-11-2026, replacing the CS hold of Prompt AB): a message an admin wrote by hand
-with a clear total or shipping cost (`App\Ai\CsDetails`: total, ongkir, diskon, and COD/transfer, "Produk:" and
-"Warna:/Varian:" lines when plain) is kept as activity `admin_facts` with the message. The newest such message wins.
-While they hold, for a shop:
+- the AI never sends "ongkir sedang dicek" and does not hand the chat over again for the shipping or the destination;
+  nothing is priced, COD-checked or recorded by the AI (the shop tools are not offered);
+- a plain yes ("iya sudah sesuai", "ok") gets "Baik kak, pesanannya kami proses ya 🙏" once, without the model;
+- other messages are answered as usual, but an answer naming another shipping cost or total is not sent and goes to CS;
+  an answer saying the shipping is being checked is written again once.
 
-- the server prices nothing (`LeadQuote`), the COD check and the "yes to the summary" recording are skipped, the
-  shop's tools (`cek_ongkir`, `catat_pesanan`) are not offered, and there is no shipping handover;
-- the model gets the details as RINCIAN PESANAN DARI ADMIN with the rules: answer product, shipping and resi
-  questions without changing the numbers; a change, bargaining, a complaint or anything contradicting the admin goes
-  to CS (`serahkan_ke_admin`);
-- an answer with an amount that is not the admin's or the shop's data (an older AI reply or the summary does not
-  count) is written again once, then goes to CS; so is an answer saying the shipping is being checked;
-- a buyer's yes ("Iyah sudah sesuai") gets one reply, `AdminFacts::AGREED_REPLY`, without a model call; the lead gets
-  `cs_order_agreed` ("Pembeli setuju", with the amounts), CS gets a push, and "Hubungkan resi" starts from the total.
-  The AI records nothing (catat_pesanan always prices the shipping again), so CS records the order; no Purchase
-  comes from the AI. A second yes is answered by the model as a plain acknowledgement.
-
-They do not expire with time. They end when an order is recorded or a new draft order is made after them, a parcel
-is booked or linked or the lead enters the shipping stage after them (`ClosedOrder` takes over), the lead is
-cancelled, the buyer sends a form's order message, or CS presses **Batalkan** next to "AI memakai rincian dari admin"
-in the Inbox (`admin_facts_cancelled`; a newer admin message with details is used again).
-
-The pause after an admin's message is the usual "AI diam setelah balasan agen" (5 minutes unless set). The setting
-"Batas CS menangani pesanan" (`cs_hold_hours`) is gone.
-
-When the newest admin message promises to look something up ("kami cek dulu", "nanti dikabari"), the model is told
-not to make the answer up (`AdminFacts::PROMISE_NOTE`).
-
-`GenerateAiReply::SHIPPING_CHECK_REPLY` ("ongkir sedang dicek") is sent at most once per shipping handover
-(`cs_hold`, `shipping_check_sent`); a second shipping handoff in it is silent. The handover ends when the admin writes
-the details, or the order is recorded or closed.
-
-**Possible duplicates** (`App\Ai\DuplicateOrder`, lead #1252): a lead from another number with the same name and
-shipping address as a lead of the last 14 days is marked `possible_duplicate` ("Kemungkinan ganda", push to CS) when the
-form is sent or the buyer writes. The AI does not process it until CS presses Serahkan kembali ke AI (`cs_hold_released`). Leads are never
-merged.
-
-**Hubungkan resi without an order** (`App\Shipping\Shipments\LinkOrder`): a lead with no `deal_value` and no
-`order_items` is asked for products, shipping and total (from the agreed total, Everpro's order, or the lead). They are
-saved on the lead before the parcel is linked, with item prices summing to total minus shipping, so the single
-Purchase carries that value. A failed link puts the lead back as it was.
+An order starts when the lead is created, a draft order is written, the buyer sends a form's order message, or the
+previous order was recorded or ended. It ends when the order is recorded or closed, or a new order starts. Nothing is
+stored; chats without such a message behave as before.
 
 ## Behaviour for existing agencies
 
 - No welcome attachments until items are chosen.
 - Pauses unchanged until set (5 minutes after an agent message, none after a handoff).
-- **Changed for shops (Prompt AD):** the admin's order details above apply to every shop with no switch. The sender
-  marks in the history apply to every agency.
 - The property follow-ups are switched on only by the button.
 - **Changed for property agencies:** a follow-up sequence step is no longer sent to a lead a person already answered
   in that stage (Inbox or phone). Inbox messages sent before this change carry no origin, so only phone replies and
