@@ -5,7 +5,6 @@ namespace App\Filament\Resources\AiKnowledge\Pages;
 use App\Actions\ImportKnowledgeDocument;
 use App\Ai\AiSettings;
 use App\Ai\AnthropicClient;
-use App\Ai\CsHold;
 use App\Ai\DocumentException;
 use App\Ai\DocumentReader;
 use App\Ai\PropertyPlaybook;
@@ -285,8 +284,6 @@ class ManageAiKnowledge extends ManageRecords
                                 ->helperText('Berlaku untuk balasan dari Inbox dan dari WhatsApp di HP. Bawaan 5 menit.'),
                             TextInput::make('handoff_pause')->label('AI diam setelah menyerahkan chat (menit)')->numeric()->minValue(0)->maxValue(AiSettings::MAX_PAUSE_MINUTES)
                                 ->helperText('0 (bawaan): pertanyaan berikutnya yang ada di pengetahuan tetap dijawab AI. Isi misalnya 60 agar chat yang diserahkan dijawab agen saja.'),
-                            TextInput::make('cs_hold_hours')->label('Batas CS menangani pesanan (jam)')->numeric()->minValue(1)->maxValue(CsHold::MAX_HOURS)
-                                ->helperText('Toko: setelah AI menyerahkan pesanan ke CS (ongkir/tujuan belum pasti) dan CS membalas, atau CS menulis rincian dengan total, AI tidak membalas pesanan itu sampai CS menekan "Serahkan kembali ke AI" di Inbox, atau selama ini sejak pesan CS terakhir. Bawaan 24 jam.'),
                         ]),
                 ]),
         ];

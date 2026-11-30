@@ -2,7 +2,7 @@
 
 namespace App\Shipping\Shipments;
 
-use App\Ai\CsHold;
+use App\Ai\AdminFacts;
 use App\Models\Lead;
 use App\Models\Property;
 use App\Models\User;
@@ -10,7 +10,7 @@ use App\Models\User;
 /**
  * The order of a lead whose resi is linked by hand while nothing about the order was recorded (Prompt AB, lead
  * #1251: no deal_value, shipping_cost or order_items). "Hubungkan resi" asks for the products, shipping and total,
- * starting from what CS agreed in the chat (App\Ai\CsHold), Everpro's order or the lead, and saves them on the lead
+ * starting from what CS agreed in the chat (App\Ai\AdminFacts), Everpro's order or the lead, and saves them on the lead
  * before the parcel is linked, so the one Purchase that follows carries the real value (total minus shipping).
  * Must run inside the tenant.
  */
@@ -29,7 +29,7 @@ final class LinkOrder
      */
     public static function suggest(Lead $lead, ?array $everpro = null): array
     {
-        $agreed = CsHold::suggestion($lead) ?? [];
+        $agreed = AdminFacts::suggestion($lead) ?? [];
 
         return [
             'items' => [['product_id' => $lead->property_id, 'variant' => $lead->variant, 'quantity' => max(1, (int) ($lead->quantity ?: 1))]],

@@ -196,7 +196,8 @@ class StageAutomation
         ]);
 
         try {
-            $message = app(SendWhatsAppMessage::class)($conversation, $actor, $text);
+            // Marked as automatic, so the AI reads it as the system's message, not an admin's (Prompt AD).
+            $message = app(SendWhatsAppMessage::class)->from('tracking')($conversation, $actor, $text);
         } catch (Throwable $e) {
             $lead->activities()->create(['type' => 'tracking_not_sent', 'body' => "Nomor resi {$lead->tracking_number} gagal terkirim ke pembeli: {$e->getMessage()}"]);
 

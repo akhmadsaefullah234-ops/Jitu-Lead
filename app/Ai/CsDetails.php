@@ -19,10 +19,37 @@ final class CsDetails
     /** How far after its word an amount may stand ("Ongkir JNE REG: Rp44.000"). */
     private const REACH = 30;
 
-    /** @return array{total: ?int, ongkir: ?int, diskon: ?int} */
+    /**
+     * The amounts, and (Prompt AD) the way of paying, product and variant when the message says them plainly:
+     * "COD" or "transfer" (not both), "Produk: Tas Badminton", "Warna: Hitam".
+     *
+     * @return array{total: ?int, ongkir: ?int, diskon: ?int, pembayaran: ?string, produk: ?string, varian: ?string}
+     */
     public static function read(string $text): array
     {
-        return ['total' => self::amount($text, 'total'), 'ongkir' => self::amount($text, 'ongkir'), 'diskon' => self::amount($text, 'diskon')];
+        return ['total' => self::amount($text, 'total'), 'ongkir' => self::amount($text, 'ongkir'), 'diskon' => self::amount($text, 'diskon'),
+            'pembayaran' => self::payment($text), 'produk' => self::labelled($text, '(?:produk|item|barang|pesanan)'), 'varian' => self::labelled($text, '(?:varian|warna|ukuran|size)')];
+    }
+
+    /** "cod" or "transfer" when the message names exactly one of them. */
+    public static function payment(string $text): ?string
+    {
+        $cod = (bool) preg_match('/\bcod\b|bayar\s+di\s+tempat/iu', $text);
+        $transfer = (bool) preg_match('/\btransfer\b|\btf\b/iu', $text);
+
+        return $cod === $transfer ? null : ($cod ? 'cod' : 'transfer');
+    }
+
+    /** The value of a "Label: value" line, once. */
+    private static function labelled(string $text, string $label): ?string
+    {
+        if (preg_match_all('/^\s*[-*•]?\s*'.$label.'\s*:\s*(.+?)\s*$/imu', $text, $m) !== 1) {
+            return null;
+        }
+
+        $value = trim((string) preg_replace('/\s+/u', ' ', $m[1][0]), " \t*_");
+
+        return $value === '' ? null : mb_substr($value, 0, 120);
     }
 
     /** The total a person's message names, when it names exactly one. */

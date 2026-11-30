@@ -4,6 +4,17 @@
 
 ### JITU LEAD
 
+* AI melanjutkan chat dengan memahami pesan admin, bukan diam (Prompt AD, 30-11-2026, menggantikan perilaku diam
+  Prompt AB, lead #1251): riwayat dan ringkasan memori menandai pengirim [AI], [Admin], [Otomatis] (penanda tidak
+  terkirim ke pembeli). Rincian yang ditulis admin (ongkir, diskon, total, cara bayar, produk, varian) menjadi fakta
+  pesanan yang berlaku dan tersimpan beserta pesannya; selama berlaku server dan AI tidak menghitung ulang ongkir, tidak
+  merangkum dengan angka lain, tidak mengirim "ongkir sedang dicek", dan tidak menyerahkan ulang soal ongkir. Pesan admin
+  terbaru menang. Jeda setelah pesan admin mengikuti "AI diam setelah balasan agen"; fakta tidak kedaluwarsa oleh waktu
+  dan berakhir saat pesanan tercatat/berresi, dibatalkan, pesanan baru, atau ditekan "Batalkan" di Inbox. Pembeli setuju
+  mendapat satu balasan pendek, tanda "Pembeli setuju" dan notifikasi CS (CS yang mencatat); pertanyaan dijawab dengan
+  angka admin; perubahan, tawar, keluhan diserahkan ke CS; janji cek admin tidak dikarang. Setelan "Batas CS menangani
+  pesanan" dihapus. Belum di-deploy.
+
 * AI tidak membalas lagi setelah CS merinci pesanan (Prompt AB, 30-11-2026, lead #1251): setelah AI menyerahkan
   pesanan ke CS karena ongkir/tujuan dan CS membalas, atau CS menulis rincian dengan total, AI tidak mengirim apa pun
   sampai CS menekan "Serahkan kembali ke AI" di Inbox, pesanan ditutup lalu ada pesanan baru, atau lewat batas Arahan AI

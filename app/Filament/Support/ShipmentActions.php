@@ -2,7 +2,7 @@
 
 namespace App\Filament\Support;
 
-use App\Ai\CsHold;
+use App\Ai\AdminFacts;
 use App\Automation\RetailStages;
 use App\Enums\Role;
 use App\Leads\AddressCheck;
@@ -528,8 +528,8 @@ class ShipmentActions
             ->modalSubmitActionLabel('Hubungkan')
             ->fillForm(function () use ($lead) {
                 $start = LinkPayment::suggest($lead(), null);
-                // The total CS wrote and the buyer agreed to (App\Ai\CsHold), when the lead has none.
-                $agreed = CsHold::suggestion($lead())['total'] ?? null;
+                // The total CS wrote and the buyer agreed to (App\Ai\AdminFacts), when the lead has none.
+                $agreed = AdminFacts::suggestion($lead())['total'] ?? null;
                 $order = LinkOrder::needed($lead()) ? LinkOrder::suggest($lead()) : [];
 
                 return ['payment' => match ($start['cod']) {
@@ -602,7 +602,7 @@ class ShipmentActions
                         TextInput::make('order_total')->label('Total pesanan')->prefix('Rp')->numeric()->integer()->minValue(1)->required()->live(onBlur: true)
                             ->validationMessages(['required' => 'Isi total yang dibayar pembeli.'])
                             ->rule(fn (Get $get) => fn (string $attribute, $value, Closure $fail) => (int) $value < (int) $get('shipping_cost') ? $fail('Total tidak boleh lebih kecil dari ongkir.') : null)
-                            ->helperText(fn () => ($t = CsHold::suggestion($lead())['total'] ?? null) !== null ? 'Terisi dari rincian CS yang disetujui pembeli. Periksa dulu.' : 'Termasuk ongkir, setelah diskon.'),
+                            ->helperText(fn () => ($t = AdminFacts::suggestion($lead())['total'] ?? null) !== null ? 'Terisi dari rincian admin yang disetujui pembeli. Periksa dulu.' : 'Termasuk ongkir, setelah diskon.'),
                     ]),
                 Text::make(fn (Get $get) => ($w = $warnings($get)) === [] ? null
                     : new HtmlString(implode('', array_map(fn ($line) => '<div style="color:var(--warning-700)">⚠ '.e($line).'</div>', $w))))->columnSpanFull(),

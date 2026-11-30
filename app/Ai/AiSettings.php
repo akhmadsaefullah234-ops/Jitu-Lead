@@ -90,7 +90,6 @@ final class AiSettings
             'welcome_assets' => $this->welcomeAssets(),
             'agent_pause' => $this->agentPauseMinutes(),
             'handoff_pause' => $this->handoffPauseMinutes(),
-            'cs_hold_hours' => $this->csHoldHours(),
             'product_list' => $this->asksProductWithList(),
         ];
     }
@@ -123,7 +122,6 @@ final class AiSettings
             'welcome_assets' => self::ids($data['welcome_assets'] ?? []),
             'agent_pause' => max(1, min(self::MAX_PAUSE_MINUTES, (int) ($data['agent_pause'] ?? self::defaultAgentPause()))),
             'handoff_pause' => max(0, min(self::MAX_PAUSE_MINUTES, (int) ($data['handoff_pause'] ?? 0))),
-            'cs_hold_hours' => max(1, min(CsHold::MAX_HOURS, (int) ($data['cs_hold_hours'] ?? CsHold::DEFAULT_HOURS))),
             'product_list' => (bool) ($data['product_list'] ?? true),
         ];
     }
@@ -344,15 +342,6 @@ final class AiSettings
     public function handoffPauseMinutes(): int
     {
         return max(0, min(self::MAX_PAUSE_MINUTES, (int) ($this->values['handoff_pause'] ?? 0)));
-    }
-
-    /**
-     * Hours the AI keeps out of an order CS took over (App\Ai\CsHold), counted from the last message CS sent in
-     * it; 24 unless the agency set another.
-     */
-    public function csHoldHours(): int
-    {
-        return max(1, min(CsHold::MAX_HOURS, (int) ($this->values['cs_hold_hours'] ?? CsHold::DEFAULT_HOURS)));
     }
 
     private static function defaultAgentPause(): int
