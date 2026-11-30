@@ -7,8 +7,11 @@ use App\Enums\PropertyKind;
 use App\Filament\Resources\Properties\Pages\EditProperty;
 use App\Filament\Resources\Properties\Pages\ManageProperties;
 use App\Models\Property;
+use App\Models\Store;
 use App\Shipping\Regions;
 use App\Shipping\ShippingPromos;
+use App\Store\ProductImages;
+use App\Store\Stock;
 use App\Support\CurrentTenant;
 use App\Support\Industry;
 use App\Welcome\WelcomeFields;
@@ -22,6 +25,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
@@ -121,6 +125,7 @@ class PropertyResource extends Resource
                 KeyValue::make('details')->label('Rincian tambahan')->keyLabel('Nama')->valueLabel('Isi')
                     ->helperText($property ? 'Contoh: luas tanah, luas bangunan, sertifikat.' : 'Contoh: ukuran, warna, bahan, berat.')->columnSpanFull(),
             ]),
+            self::storeSection($onTab(false), ! $property),
             Section::make('Iklan & promo')->columnSpanFull()->columns(2)->visible($onTab(true))->dehydratedWhenHidden()
                 ->heading(fn ($livewire) => $livewire instanceof EditProperty ? null : 'Iklan & promo')
                 ->schema([
@@ -161,12 +166,55 @@ class PropertyResource extends Resource
         ])->columns(2);
     }
 
+    /**
+     * Toko online (Prompt AA): whether and how the product shows on the agency's store, its photos, its colours or
+     * sizes with their own price and stock, and its stock count. Shown once the platform owner switched the store on.
+     * A stock left empty is unlimited; a number is counted down by every order (store, chat, form) and back on cancel.
+     */
+    private static function storeSection(\Closure $onDetails, bool $shop): Section
+    {
+        $enabled = fn () => $shop && (bool) Store::current()?->enabled;
+
+        return Section::make('Toko online')->columnSpanFull()->columns(2)->collapsible()
+            ->visible(fn ($livewire) => $enabled() && $onDetails($livewire))->dehydratedWhenHidden()
+            ->description('Foto, varian, dan stok untuk toko online. Stok kosong = tanpa batas; angka = dikurangi otomatis tiap pesanan (toko, chat, formulir) dan kembali saat batal.')
+            ->schema([
+                Toggle::make('store_visible')->label('Tampilkan di toko')->live(),
+                Toggle::make('store_featured')->label('Unggulan di beranda'),
+                TextInput::make('slug')->label('Alamat halaman')->maxLength(120)->prefix('/produk/')
+                    ->regex('/^[a-z0-9]+(?:-[a-z0-9]+)*$/')->helperText('Kosong = dibuat dari nama produk.')
+                    ->unique(Property::class, 'slug', ignoreRecord: true, modifyRuleUsing: fn ($rule) => $rule->where('tenant_id', app(CurrentTenant::class)->id())),
+                TextInput::make('stock')->label('Stok')->numeric()->integer()->minValue(0)->maxValue(1000000)->suffix('pcs')
+                    ->helperText('Untuk produk tanpa varian. Kosong = tanpa batas.'),
+                Textarea::make('store_description')->label('Deskripsi di toko')->rows(5)->maxLength(5000)->columnSpanFull()
+                    ->helperText('Teks biasa; baris baru dipertahankan.'),
+                Repeater::make('images')->label('Foto produk')->relationship()->orderColumn('position')->reorderable()->columnSpanFull()
+                    ->defaultItems(0)->maxItems(12)->addActionLabel('Tambah foto')->grid(3)
+                    ->schema([
+                        FileUpload::make('path')->label('Foto')->image()->required()->disk('public')->visibility('public')->maxSize(8192)
+                            ->saveUploadedFileUsing(fn ($file) => ProductImages::store($file)),
+                        TextInput::make('alt')->label('Keterangan foto')->maxLength(150),
+                    ])->helperText('Foto diperkecil otomatis (maks 1200 px) dan dibuat versi kecil untuk daftar produk.'),
+                Repeater::make('variants')->label('Varian (warna, ukuran)')->relationship()->orderColumn('position')->reorderable()->columnSpanFull()
+                    ->defaultItems(0)->maxItems(50)->addActionLabel('Tambah varian')->columns(3)->collapsible()
+                    ->itemLabel(fn (array $state) => filled($state['name'] ?? null) ? $state['name'].(isset($state['stock']) && $state['stock'] !== '' && $state['stock'] !== null ? ' · stok '.$state['stock'] : '') : null)
+                    ->schema([
+                        TextInput::make('name')->label('Nama varian')->required()->maxLength(80)->placeholder('Hitam / XL'),
+                        TextInput::make('sku')->label('SKU')->maxLength(60),
+                        Toggle::make('active')->label('Aktif')->default(true)->inline(false),
+                        TextInput::make('price')->label('Harga')->numeric()->integer()->minValue(0)->prefix('Rp')->helperText('Kosong = harga produk.'),
+                        TextInput::make('compare_price')->label('Harga coret')->numeric()->integer()->minValue(0)->prefix('Rp'),
+                        TextInput::make('stock')->label('Stok')->numeric()->integer()->minValue(0)->maxValue(1000000)->suffix('pcs')->helperText('Kosong = tanpa batas.'),
+                    ])->helperText('Bila ada varian, pembeli memilih varian dan stok dihitung per varian.'),
+            ]);
+    }
+
     public static function table(Table $table): Table
     {
         $property = self::isProperty();
 
         return $table->defaultSort('name')
-            ->modifyQueryUsing(fn (Builder $query) => $query->withCount([
+            ->modifyQueryUsing(fn (Builder $query) => $query->with('variants')->withCount([
                 'knowledgeItems as knowledge_count',
                 'followUpRules as follow_ups_count' => fn ($q) => $q->where('active', true),
             ]))
@@ -187,6 +235,10 @@ class PropertyResource extends Resource
                     ->tooltip('Aturan follow-up aktif khusus '.Industry::t('catalog_item').' ini')
                     ->formatStateUsing(fn ($state) => $state ?: '-')
                     ->url(fn (Property $r) => self::getUrl('edit', ['record' => $r, 'relation' => EditProperty::FOLLOW_UPS])),
+                TextColumn::make('stock_left')->label('Sisa stok')->alignCenter()->toggleable()
+                    ->visible(fn () => ! $property && (bool) Store::current()?->enabled)
+                    ->state(fn (Property $r) => self::stockLeft($r))
+                    ->badge()->color(fn ($state) => $state === 'Habis' ? 'danger' : (str_starts_with((string) $state, 'Menipis') ? 'warning' : 'gray')),
                 TextColumn::make('status')->label($property ? 'Status' : 'Stok')->badge()
                     ->formatStateUsing(fn (string $state) => self::statuses()[$state] ?? $state)
                     ->color(fn (string $state) => match ($state) {
@@ -196,6 +248,26 @@ class PropertyResource extends Resource
                 SelectFilter::make('kind')->label('Jenis')->options(PropertyKind::class)->visible($property),
                 SelectFilter::make('status')->label($property ? 'Status' : 'Stok')->options(self::statuses()),
             ])->recordActions([EditAction::make(), DeleteAction::make()]);
+    }
+
+    /** "∞", "12", "Menipis: 2", "Habis"; for a product with variants the sum of its counted variants. */
+    public static function stockLeft(Property $product): string
+    {
+        $variants = $product->relationLoaded('variants') ? $product->variants : $product->variants()->get();
+        $active = $variants->where('active', true);
+
+        if ($active->isNotEmpty()) {
+            if ($active->contains(fn ($v) => $v->stock === null)) {
+                return '∞';
+            }
+            $left = (int) $active->sum('stock');
+        } elseif ($product->stock === null) {
+            return '∞';
+        } else {
+            $left = (int) $product->stock;
+        }
+
+        return $left <= 0 ? 'Habis' : ($left <= Stock::threshold() ? 'Menipis: '.$left : (string) $left);
     }
 
     public static function getPages(): array

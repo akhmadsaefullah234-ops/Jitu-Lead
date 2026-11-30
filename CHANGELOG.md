@@ -4,6 +4,15 @@
 
 ### JITU LEAD
 
+* Toko online tahap 1 (Prompt AA, 30-11-2026): etalase per agensi di subdomain bawaan atau domain sendiri (saklar
+  bawaan mati, hanya pengelola yang menyalakan di /admin > Agensi > Toko online); beranda, kategori, produk dengan foto,
+  varian, harga coret, dan stok; keranjang dan checkout tanpa akun dengan aturan alamat, ongkir Everpro, promo ongkir,
+  COD atau transfer berkode unik, semua dihitung server. Pesanan masuk lead yang sama (sumber Toko, UTM), tidak menimpa
+  order tercatat/beresi, satu Purchase per pesanan. Stok per produk/varian dikurangi atomik (juga untuk order chat dan
+  formulir), kembali saat batal, retur kembali setelah "Barang retur diterima". Cache halaman, foto diperkecil, batas
+  laju, anti-spam, perlindungan COD palsu. Host toko tidak bisa membuka CRM, admin, login, atau webhook. Belum
+  di-deploy; DNS dan server tidak diubah (docs/store-domain.md).
+
 * Resi yang dihubungkan manual membawa cara bayar (Prompt T, 29-11-2026): Hubungkan resi dan Impor resi mengisi
   Cara bayar, Total COD dan kurir dari order Everpro dengan nomor resi itu, atau dari lead; cara bayar kosong wajib
   dipilih, COD wajib dengan total, kurir tidak lagi diisi "JNE" sendiri; peringatan bila Everpro, lead, isian, atau

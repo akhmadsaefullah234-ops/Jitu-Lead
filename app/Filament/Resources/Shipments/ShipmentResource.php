@@ -11,11 +11,13 @@ use App\Filament\Support\ShipmentActions;
 use App\Models\CarrierAccount;
 use App\Models\Property;
 use App\Models\Shipment;
+use App\Models\StockReservation;
 use App\Shipping\Carriers\ShipmentStatus;
 use App\Shipping\Shipments\LabelSheet;
 use App\Shipping\Shipments\LabelStore;
 use App\Shipping\Shipments\ProviderLocations;
 use App\Shipping\Shipments\Shipments;
+use App\Store\Stock;
 use App\Support\CurrentTenant;
 use App\Support\LeadSearch;
 use BackedEnum;
@@ -251,6 +253,14 @@ class ShipmentResource extends Resource
                 Action::make('markUnprinted')->label('Tandai belum dicetak')->icon(Heroicon::OutlinedArrowUturnLeft)->color('gray')
                     ->visible(fn (Shipment $r) => $r->printable() && $r->printed_at !== null)
                     ->action(fn (Shipment $record) => self::mark(collect([$record]), false)),
+                // Toko online stock (Prompt AA): a returned parcel's goods count again only once CS has them back.
+                Action::make('returnReceived')->label('Barang retur diterima')->icon(Heroicon::OutlinedArchiveBoxArrowDown)->color('gray')
+                    ->visible(fn (Shipment $r) => in_array($r->status, [ShipmentStatus::RETURNING, ShipmentStatus::RETURNED], true) && $r->lead !== null
+                        && StockReservation::query()->where('lead_id', $r->lead_id)->whereIn('status', [StockReservation::AWAITING_RETURN, StockReservation::SHIPPED, StockReservation::HELD])->exists())
+                    ->requiresConfirmation()->modalDescription('Tandai bila paket retur sudah diterima kembali dan barangnya layak jual. Stok barang di paket ini dikembalikan.')
+                    ->action(fn (Shipment $record) => app(Stock::class)->returnReceived($record->lead, auth()->user()) > 0
+                        ? Notification::make()->title('Stok dikembalikan')->success()->send()
+                        : Notification::make()->title('Tidak ada stok yang perlu dikembalikan')->warning()->send()),
                 // The row's own parcel (not the lead's newest): rules in Shipment::cancellable() / deletable().
                 ShipmentActions::correctPayment(),
                 ShipmentActions::cancelShipment(fn (Action $action) => $action->getRecord(), 'cancel')->label('Batalkan'),

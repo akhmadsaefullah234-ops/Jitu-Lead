@@ -3,6 +3,7 @@
 namespace App\Shipping;
 
 use App\Models\Property;
+use App\Store\Stock;
 use App\Support\PlainData;
 
 /** One line of an order: a catalogue product (or just a name when it is not in the catalogue), its variant and how many. */
@@ -15,9 +16,30 @@ final class ShippingItem
         public readonly int $quantity,
     ) {}
 
+    private ?int $price = null;
+
+    private bool $priced = false;
+
+    /**
+     * The unit price: a store variant's own price when the variant text names one with a price (Produk > Toko
+     * online), else the product's. Products without variants are priced exactly as before.
+     */
     public function price(): ?int
     {
-        return $this->product?->price_from !== null ? (int) $this->product->price_from : null;
+        if ($this->priced) {
+            return $this->price;
+        }
+
+        $this->priced = true;
+        $price = $this->product?->price_from !== null ? (int) $this->product->price_from : null;
+
+        if ($this->product !== null && filled($this->variant) && $this->product->getKey() !== null) {
+            $variants = $this->product->relationLoaded('variants') ? $this->product->variants->where('active', true)->values()->all()
+                : $this->product->variants()->where('active', true)->get()->all();
+            $price = Stock::matchVariant($variants, $this->variant)?->effectivePrice($this->product) ?? $price;
+        }
+
+        return $this->price = $price;
     }
 
     /**

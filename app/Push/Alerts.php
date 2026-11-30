@@ -112,6 +112,40 @@ class Alerts
         ]);
     }
 
+    /** A product or variant of the store reached its low-stock mark or ran out: the admins restock it (Prompt AA). */
+    public function lowStock(string $label, int $left, string $url): void
+    {
+        $tenant = $this->current->get();
+
+        if ($tenant === null) {
+            return;
+        }
+
+        $this->send($tenant->activeUsers()->get()->filter(fn (User $u) => $u->pivot->role === Role::Admin)->values(), 'notify_leads', [
+            'title' => $left <= 0 ? 'Stok habis' : 'Stok menipis',
+            'body' => $label.($left <= 0 ? ' habis, tidak bisa dibeli di toko.' : " tinggal {$left}."),
+            'url' => $url,
+            'tag' => 'stock-'.md5($label),
+        ]);
+    }
+
+    /** A store order that CS must look at (the buyer already had an open order, nothing was overwritten). */
+    public function storeOrderReview(Lead $lead, string $number): void
+    {
+        $tenant = $this->current->get();
+
+        if ($tenant === null) {
+            return;
+        }
+
+        $this->send($this->recipients($tenant, $lead, withAdmins: true), 'notify_leads', [
+            'title' => 'Pesanan toko perlu dicek',
+            'body' => collect([$number, $lead->name])->filter()->implode(' · '),
+            'url' => LeadResource::getUrl('edit', ['record' => $lead], tenant: $tenant),
+            'tag' => 'store-'.$number,
+        ]);
+    }
+
     /** @return Collection<int, User> */
     private function recipients(Tenant $tenant, Lead $lead, bool $withAdmins): Collection
     {

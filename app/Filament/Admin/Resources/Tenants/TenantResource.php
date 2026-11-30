@@ -9,6 +9,7 @@ use App\Models\Lead;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Retention\PlatformLeads;
+use App\Store\StoreAdmin;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
@@ -106,6 +107,7 @@ class TenantResource extends Resource
                             app(Subscriptions::class)->addAddon($record, $data['kind'], (int) $data['qty']);
                             Notification::make()->title('Add-on diperbarui')->success()->send();
                         }),
+                    StoreAdmin::action(),
                     Action::make('suspend')->label('Tangguhkan')->icon(Heroicon::OutlinedNoSymbol)->color('danger')
                         ->visible(fn (Tenant $t) => $t->status !== 'suspended')
                         ->requiresConfirmation()->modalDescription('Pengguna agensi ini tidak bisa masuk, dan halaman publik serta formulirnya berhenti menerima lead, sampai diaktifkan kembali. Data tidak dihapus.')

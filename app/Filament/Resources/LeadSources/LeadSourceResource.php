@@ -39,6 +39,7 @@ class LeadSourceResource extends Resource
         'social' => 'Media sosial',
         'form' => 'Formulir web',
         'whatsapp' => 'WhatsApp',
+        'store' => 'Toko online',
         'manual' => 'Manual',
     ];
 

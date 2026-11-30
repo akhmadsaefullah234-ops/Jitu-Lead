@@ -22,6 +22,7 @@ use App\Models\WaChannel;
 use App\Models\WaConversation;
 use App\Models\WaMessage;
 use App\Push\Alerts;
+use App\Store\CodConfirmation;
 use App\Support\CurrentTenant;
 use App\Tracking\PipelineConversions;
 use App\WhatsApp\ChannelAlerts;
@@ -121,6 +122,8 @@ class HandleInboundWhatsApp
 
             $this->keepMedia($message, $fileBytes);
             $this->orderDetails($lead, $message);
+            // The buyer's OK to a store COD order waiting for it (App\Store\CodConfirmation), before the AI reads the chat.
+            $isNewLead ?: app(CodConfirmation::class)->inbound($lead, $message);
             $isNewLead ?: $this->automate($lead, $message);
             $this->queueAiReply($channel, $message);
             $this->alert($lead, $message, $isNewLead, $incoming);

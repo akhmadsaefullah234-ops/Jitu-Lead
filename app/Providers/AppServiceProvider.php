@@ -55,6 +55,11 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('public-pages', fn (Request $request) => Limit::perMinute(120)->by($request->ip()));
         RateLimiter::for('regions', fn (Request $request) => Limit::perMinute(300)->by($request->ip()));
         RateLimiter::for('form-submit', fn (Request $request) => Limit::perMinute(10)->by($request->route('tenant').'|'.$request->route('form').'|'.$request->ip()));
+        // Toko online (config/store.php limits), per store and visitor.
+        $store = fn (Request $request) => ($request->attributes->get('store')?->getKey() ?? '-').'|'.$request->ip();
+        RateLimiter::for('store-pages', fn (Request $request) => Limit::perMinute((int) config('store.limits.pages_per_minute', 240))->by($store($request)));
+        RateLimiter::for('store-cart', fn (Request $request) => Limit::perMinute((int) config('store.limits.cart_per_minute', 60))->by($store($request)));
+        RateLimiter::for('store-checkout', fn (Request $request) => Limit::perMinute((int) config('store.limits.checkout_per_minute', 5))->by($store($request)));
         RateLimiter::for('capture', fn (Request $request) => Limit::perMinute(10)->by($request->route('token').'|'.$request->ip()));
     }
 }

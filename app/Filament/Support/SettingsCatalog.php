@@ -11,6 +11,7 @@ use App\Filament\Pages\PaymentSettingsPage;
 use App\Filament\Pages\PropertySetup;
 use App\Filament\Pages\ShippingSettingsPage;
 use App\Filament\Pages\StageAutomationPage;
+use App\Filament\Pages\StoreSettingsPage;
 use App\Filament\Pages\TrackingSettings;
 use App\Filament\Resources\AiKnowledge\AiKnowledgeResource;
 use App\Filament\Resources\AiSuggestions\AiSuggestionResource;
@@ -20,6 +21,7 @@ use App\Filament\Resources\LostReasons\LostReasonResource;
 use App\Filament\Resources\MediaAssets\MediaAssetResource;
 use App\Filament\Resources\MediaFolders\MediaFolderResource;
 use App\Filament\Resources\Stages\StageResource;
+use App\Filament\Resources\StoreOrders\StoreOrderResource;
 use App\Filament\Resources\WaChannels\WaChannelResource;
 use BackedEnum;
 use Filament\Facades\Filament;
@@ -67,6 +69,8 @@ final class SettingsCatalog
             FollowUpRuleResource::class => ['sales', 'Pesan susulan WhatsApp untuk lead yang belum membalas.', 'follow up susulan pengingat otomatis'],
             LeadSourceResource::class => ['sales', 'Daftar asal lead, misalnya iklan, Instagram, atau rekomendasi.', 'asal sumber kampanye channel'],
             LostReasonResource::class => ['sales', 'Pilihan alasan saat lead ditandai gugur.', 'gugur batal gagal lost'],
+            StoreSettingsPage::class => ['sales', 'Merek, warna, pembayaran, stok menipis, dan halaman informasi toko online Anda.', 'toko online website shop logo warna halaman tentang kontak stok'],
+            StoreOrderResource::class => ['sales', 'Pesanan dari toko online: konfirmasi COD, cek pesanan ganda, atau batalkan.', 'toko online pesanan checkout keranjang cod'],
 
             WaChannelResource::class => ['channels', 'Hubungkan nomor WhatsApp lewat scan QR atau WhatsApp Business API.', 'wa whatsapp nomor qr scan gateway label business api'],
             TrackingSettings::class => ['channels', 'Pixel dan konversi Meta, TikTok, dan Google untuk iklan Anda.', 'pixel meta facebook instagram tiktok google ga4 capi konversi event iklan'],
