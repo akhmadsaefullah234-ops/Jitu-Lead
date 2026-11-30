@@ -6,6 +6,7 @@ use App\Actions\GenerateAiReply;
 use App\Actions\LearnFromReply;
 use App\Actions\SendLibraryItem;
 use App\Actions\SendWhatsAppMessage;
+use App\Ai\AdminFacts;
 use App\Ai\AiSettings;
 use App\Ai\CodCheck;
 use App\Ai\CsHold;
@@ -171,10 +172,10 @@ class Inbox extends Page
             'decision' => $decision,
             'aiMode' => $conversation?->lastInboundChannel?->ai_mode,
             'aiPausedUntil' => $conversation?->aiPaused() ? $conversation->ai_paused_until : null,
-            // Prompt AB: an order CS handles (the AI keeps out), a buyer's yes to record, a possible duplicate lead.
-            'csHold' => $retail && $conversation?->lead ? CsHold::locked($conversation->lead) : null,
+            // Prompt AD: the admin's order details the AI uses; Prompt AB: a buyer's yes to record, a possible duplicate lead.
+            'adminFacts' => $retail && $conversation?->lead ? AdminFacts::current($conversation->lead) : null,
             'duplicateOf' => $retail && $conversation?->lead ? DuplicateOrder::blocking($conversation->lead) : null,
-            'agreedMarks' => $retail ? CsHold::waitingRecord($conversations->pluck('lead_id')->push($conversation?->lead_id)) : [],
+            'agreedMarks' => $retail ? AdminFacts::waitingRecord($conversations->pluck('lead_id')->push($conversation?->lead_id)) : [],
             'duplicateMarks' => $retail ? DuplicateOrder::marks($conversations->pluck('lead_id')->push($conversation?->lead_id)) : [],
             'aiDraft' => $conversation ? AiDraft::query()->where('conversation_id', $conversation->getKey())->whereIn('status', [AiDraft::PENDING, AiDraft::HANDOFF])->latest('id')->first() : null,
         ];
@@ -282,7 +283,20 @@ class Inbox extends Page
         }
     }
 
-    /** "Serahkan kembali ke AI": the order CS held (or the possible duplicate) is the AI's again from the next message. */
+    /** "Batalkan": the AI stops using the admin's order details (it reads the order again from the chat). */
+    public function cancelAdminFacts(): void
+    {
+        $lead = $this->current()?->lead;
+
+        if ($lead === null) {
+            return;
+        }
+
+        AdminFacts::cancel($lead, auth()->user());
+        Notification::make()->title('Rincian dari admin tidak dipakai AI lagi')->body('AI kembali membaca pesanan dari chat. Rincian baru dari admin akan dipakai lagi.')->success()->send();
+    }
+
+    /** "Serahkan kembali ke AI": the possible duplicate is the AI's again from the next message. */
     public function releaseToAi(): void
     {
         $lead = $this->current()?->lead;

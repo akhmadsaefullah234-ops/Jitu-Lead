@@ -45,30 +45,49 @@ Typing in the Inbox still pauses the AI for `whatsapp.ai_typing_pause_seconds` (
 While a chat is paused (`wa_conversations.ai_paused_until`), an automatic answer is kept as a pending suggestion in the
 Inbox with the reason "Agen sedang membalas chat ini, AI tidak mengirim sendiri" and is not sent.
 
-## An order CS handles (shops, Prompt AB)
+## The chat as the AI reads it, and the admin's order details (shops, Prompt AD)
 
-`App\Ai\CsHold` (lead #1251, 30-11-2026). A shop order is CS's when:
+Every message of ours in the history (`App\Ai\ConversationHistory`) and in the chat summary
+(`App\Ai\ConversationMemory`) is marked by its sender: `[AI]` (origin `ai`), `[Admin]` (Inbox origin `agent`, the
+phone, or an Inbox message from before origins were kept) or `[Otomatis]` (welcome, follow-ups, shipping notices,
+payment instructions, the resi message of Otomatisasi tahap). The model is told the newest `[Admin]` message wins. The
+marks are taken out of an answer before it is sent (`ConversationHistory::unmark`).
 
-- the AI handed it over because the shipping cost or destination could not be settled (activity `cs_hold`), and a
-  person has answered in the chat since (Inbox `origin = 'agent'` or the phone), or
-- a person wrote the order's details with a clear total ("Total: Rp213.000", read by `App\Ai\CsDetails`).
+`App\Ai\AdminFacts` (lead #1251, 30-11-2026, replacing the CS hold of Prompt AB): a message an admin wrote by hand
+with a clear total or shipping cost (`App\Ai\CsDetails`: total, ongkir, diskon, and COD/transfer, "Produk:" and
+"Warna:/Varian:" lines when plain) is kept as activity `admin_facts` with the message. The newest such message wins.
+While they hold, for a shop:
 
-While it holds the AI sends nothing at all for the chat, whatever the agent pause says, and the model is not called.
-A buyer's yes ("iya sudah sesuai", "ok lanjut") is not answered: the lead gets `cs_order_agreed` ("Pembeli menyetujui,
-catat pesanan") with the total, shipping and discount when clearly written, CS gets a push notification, and the
-Inbox shows "Pembeli setuju". "Hubungkan resi" starts from that total.
+- the server prices nothing (`LeadQuote`), the COD check and the "yes to the summary" recording are skipped, the
+  shop's tools (`cek_ongkir`, `catat_pesanan`) are not offered, and there is no shipping handover;
+- the model gets the details as RINCIAN PESANAN DARI ADMIN with the rules: answer product, shipping and resi
+  questions without changing the numbers; a change, bargaining, a complaint or anything contradicting the admin goes
+  to CS (`serahkan_ke_admin`);
+- an answer with an amount that is not the admin's or the shop's data (an older AI reply or the summary does not
+  count) is written again once, then goes to CS; so is an answer saying the shipping is being checked;
+- a buyer's yes ("Iyah sudah sesuai") gets one reply, `AdminFacts::AGREED_REPLY`, without a model call; the lead gets
+  `cs_order_agreed` ("Pembeli setuju", with the amounts), CS gets a push, and "Hubungkan resi" starts from the total.
+  The AI records nothing (catat_pesanan always prices the shipping again), so CS records the order; no Purchase
+  comes from the AI. A second yes is answered by the model as a plain acknowledgement.
 
-It ends when CS presses **Serahkan kembali ke AI** in the Inbox (`cs_hold_released`, which also clears the agent
-pause), when the order closed (parcel or shipping stage) after the hold began and a new order starts (a new draft
-order or the form's order message), or after `cs_hold_hours` (Arahan AI > Batas CS menangani pesanan, default 24)
-since the last message CS sent in it. Before CS answers, the AI keeps answering other questions as before.
+They do not expire with time. They end when an order is recorded or a new draft order is made after them, a parcel
+is booked or linked or the lead enters the shipping stage after them (`ClosedOrder` takes over), the lead is
+cancelled, the buyer sends a form's order message, or CS presses **Batalkan** next to "AI memakai rincian dari admin"
+in the Inbox (`admin_facts_cancelled`; a newer admin message with details is used again).
 
-`GenerateAiReply::SHIPPING_CHECK_REPLY` ("ongkir sedang dicek") is sent at most once per hold (`shipping_check_sent`);
-a second shipping handoff in the same hold is silent.
+The pause after an admin's message is the usual "AI diam setelah balasan agen" (5 minutes unless set). The setting
+"Batas CS menangani pesanan" (`cs_hold_hours`) is gone.
+
+When the newest admin message promises to look something up ("kami cek dulu", "nanti dikabari"), the model is told
+not to make the answer up (`AdminFacts::PROMISE_NOTE`).
+
+`GenerateAiReply::SHIPPING_CHECK_REPLY` ("ongkir sedang dicek") is sent at most once per shipping handover
+(`cs_hold`, `shipping_check_sent`); a second shipping handoff in it is silent. The handover ends when the admin writes
+the details, or the order is recorded or closed.
 
 **Possible duplicates** (`App\Ai\DuplicateOrder`, lead #1252): a lead from another number with the same name and
 shipping address as a lead of the last 14 days is marked `possible_duplicate` ("Kemungkinan ganda", push to CS) when the
-form is sent or the buyer writes. The AI does not process it until CS presses Serahkan kembali ke AI. Leads are never
+form is sent or the buyer writes. The AI does not process it until CS presses Serahkan kembali ke AI (`cs_hold_released`). Leads are never
 merged.
 
 **Hubungkan resi without an order** (`App\Shipping\Shipments\LinkOrder`): a lead with no `deal_value` and no
@@ -80,8 +99,8 @@ Purchase carries that value. A failed link puts the lead back as it was.
 
 - No welcome attachments until items are chosen.
 - Pauses unchanged until set (5 minutes after an agent message, none after a handoff).
-- **Changed for shops (Prompt AB):** the CS hold above applies to every shop with no switch; property and digital
-  agencies are unchanged.
+- **Changed for shops (Prompt AD):** the admin's order details above apply to every shop with no switch. The sender
+  marks in the history apply to every agency.
 - The property follow-ups are switched on only by the button.
 - **Changed for property agencies:** a follow-up sequence step is no longer sent to a lead a person already answered
   in that stage (Inbox or phone). Inbox messages sent before this change carry no origin, so only phone replies and

@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Actions\HandleInboundWhatsApp;
 use App\Actions\MoveLeadToStage;
 use App\Actions\ProvisionTenant;
-use App\Ai\CsHold;
+use App\Ai\AdminFacts;
 use App\Automation\RetailStages;
 use App\Enums\AiMode;
 use App\Enums\Role;
@@ -1223,7 +1223,7 @@ class EverproShippingTest extends TestCase
         $this->inShop(function () use ($lead) {
             TrackingSetting::create(['meta_pixel_id' => '1234567890', 'credentials' => ['meta_capi_token' => 'meta-secret'],
                 'pipeline_events' => ['enabled' => true, 'hot' => null, 'stages' => [(new RetailStages)->stage(RetailStages::SHIPPING)->id => 'Purchase']]]);
-            $lead->activities()->create(['type' => CsHold::AGREED, 'body' => CsHold::AGREED_LABEL, 'meta' => ['total' => 213000, 'ongkir' => 45000]]);
+            $lead->activities()->create(['type' => AdminFacts::AGREED, 'body' => AdminFacts::AGREED_LABEL, 'meta' => ['total' => 213000, 'ongkir' => 45000]]);
         });
 
         // An order already on the lead: nothing more is asked.
@@ -1243,7 +1243,7 @@ class EverproShippingTest extends TestCase
         $this->assertSame(168000, $this->inShop(fn () => PipelineConversions::customData($fresh)['value']), 'Purchase is worth the products: total minus shipping.');
         $this->assertSame(RetailStages::SHIPPING, $this->inShop(fn () => (new RetailStages)->keyOf($fresh->stage)));
         $this->assertSame(1, $this->inShop(fn () => ConversionEvent::query()->where('lead_id', $lead->id)->where('event_name', 'Purchase')->count()));
-        $this->assertNull($this->inShop(fn () => CsHold::suggestion($fresh)), 'The agreed total is used up once the parcel is linked.');
+        $this->assertNull($this->inShop(fn () => AdminFacts::suggestion($fresh)), 'The agreed total is used up once the parcel is linked.');
 
         // A failed link puts the lead's order back as it was, without its note.
         $other = $this->order('cod', '6281234567896', ['order_items' => null, 'shipping_cost' => null, 'deal_value' => null, 'stage_id' => (new RetailStages)->stage(RetailStages::ORDER)->id]);
