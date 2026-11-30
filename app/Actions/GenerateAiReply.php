@@ -13,7 +13,9 @@ use App\Ai\ClosedOrder;
 use App\Ai\CodCheck;
 use App\Ai\ConversationHistory;
 use App\Ai\ConversationMemory;
+use App\Ai\CsHold;
 use App\Ai\DigitalTools;
+use App\Ai\DuplicateOrder;
 use App\Ai\Facts\PaymentModel;
 use App\Ai\HandoffRules;
 use App\Ai\KnowledgeBase;
@@ -176,6 +178,11 @@ class GenerateAiReply
         }
 
         $tenant = $this->current->get();
+
+        // A shop order CS took over, or a lead that repeats another lead's order (Prompt AB): the AI sends nothing.
+        if ($tenant->industry()->key === 'retail' && $conversation->lead !== null && ($kept = $this->keptForCs($inbound, $conversation->lead, $text)) !== null) {
+            return $kept;
+        }
 
         // Another business's automatic reply, or a chat answering our automatic replies within seconds again and
         // again: not a client. The AI keeps out of it for a day, says nothing back, and an agent is told.
@@ -830,6 +837,9 @@ class GenerateAiReply
     private function shippingToAdmin(WaMessage $inbound, AiMode $mode, array $calls, ?ShopTools $shop = null, ?array $confirmed = null): ?AiDraft
     {
         $why = ShopTools::adminReason($calls);
+        $lead = $inbound->conversation->lead;
+        // The order is CS's from here (App\Ai\CsHold): once CS answers, the AI keeps out of it.
+        $lead !== null ? CsHold::open($lead, $why ?? self::SHIPPING_ADMIN) : null;
 
         if ($why === null) {
             return $this->handoffTo($inbound, self::SHIPPING_ADMIN);
@@ -837,7 +847,44 @@ class GenerateAiReply
 
         $shop?->forget();
 
-        return $this->safeReplyAndHandoff($inbound, $mode, $shop, $confirmed, self::SHIPPING_ADMIN.': '.$why, self::SHIPPING_CHECK_REPLY);
+        // "Ongkir sedang dicek" goes out once per handover, whatever asked for it again.
+        if ($lead !== null && ! CsHold::checkAllowed($lead)) {
+            return $this->handoffTo($inbound, self::SHIPPING_ADMIN.': '.$why.' (pembeli sudah diberi tahu ongkir sedang dicek)');
+        }
+
+        $draft = $this->safeReplyAndHandoff($inbound, $mode, $shop, $confirmed, self::SHIPPING_ADMIN.': '.$why, self::SHIPPING_CHECK_REPLY);
+
+        if ($lead !== null && $draft->status === AiDraft::SENT) {
+            CsHold::checkSent($lead);
+        }
+
+        return $draft;
+    }
+
+    /**
+     * Prompt AB (lead #1251, #1252): while CS handles a shop order (App\Ai\CsHold) or the lead looks like another
+     * lead's order (App\Ai\DuplicateOrder), nothing goes to the buyer. A yes to CS's details is marked for CS to
+     * record. The Inbox shows why; nothing is retried.
+     */
+    private function keptForCs(WaMessage $inbound, Lead $lead, string $text): ?AiDraft
+    {
+        if (($duplicate = DuplicateOrder::flag($lead)) !== null && DuplicateOrder::blocking($lead) !== null) {
+            return $this->draft($inbound, null, AiDraft::HANDOFF, DuplicateOrder::LABEL.' dengan lead #'.($duplicate->meta['lead_id'] ?? '?').'. AI tidak memproses pesanan ini tanpa CS');
+        }
+
+        $hold = CsHold::locked($lead, $text);
+
+        if ($hold === null) {
+            return null;
+        }
+
+        if ($text !== '' && CsHold::agrees($text) && ! ClosedOrder::closed($lead)) {
+            CsHold::agreed($lead, $inbound, $hold);
+
+            return $this->draft($inbound, null, AiDraft::HANDOFF, CsHold::AGREED_LABEL.(($t = CsHold::suggestion($lead)['total'] ?? null) !== null ? ' (total Rp'.number_format((int) $t, 0, ',', '.').')' : ''));
+        }
+
+        return $this->draft($inbound, null, AiDraft::HANDOFF, CsHold::HELD_REASON);
     }
 
     /**

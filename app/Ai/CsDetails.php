@@ -1,0 +1,101 @@
+<?php
+
+namespace App\Ai;
+
+/**
+ * Reads the amounts a person wrote in an order's details by hand (Prompt AB): "Ongkir Rp45.000", "Diskon 20rb",
+ * "Total: Rp 213.000". An amount counts only when it is clear: one value after its word, the same however often
+ * it is repeated, within a few characters of its word on the same line. "Diskon ongkir" is a discount. Anything else is
+ * null, and nothing is guessed.
+ */
+final class CsDetails
+{
+    private const WORDS = [
+        'total' => '(?:grand\\s*total|total|jumlah\\s*bayar)',
+        'ongkir' => '(?:ongkir|ongkos\\s*kirim|biaya\\s*kirim)',
+        'diskon' => '(?:diskon|potongan|disc|subsidi)',
+    ];
+
+    /** How far after its word an amount may stand ("Ongkir JNE REG: Rp44.000"). */
+    private const REACH = 30;
+
+    /** @return array{total: ?int, ongkir: ?int, diskon: ?int} */
+    public static function read(string $text): array
+    {
+        return ['total' => self::amount($text, 'total'), 'ongkir' => self::amount($text, 'ongkir'), 'diskon' => self::amount($text, 'diskon')];
+    }
+
+    /** The total a person's message names, when it names exactly one. */
+    public static function total(string $text): ?int
+    {
+        return self::amount($text, 'total');
+    }
+
+    private static function amount(string $text, string $word): ?int
+    {
+        // "Diskon ongkir", "potongan ongkir", "free ongkir": a discount, not the shipping.
+        $text = (string) preg_replace('/\b(?:diskon|potongan|subsidi|free|gratis)\s+(?:ongkir|ongkos\s*kirim)\b/iu', 'diskon', $text);
+        $any = '/\b(?:'.implode('|', self::WORDS).')\b/iu';
+
+        if (! preg_match_all($any, $text, $hits, PREG_OFFSET_CAPTURE)) {
+            return null;
+        }
+
+        $values = [];
+
+        foreach ($hits[0] as $k => [$found, $at]) {
+            if (! preg_match('/^'.self::WORDS[$word].'$/iu', $found)) {
+                continue;
+            }
+
+            // Only what stands between this word and the next one (or the end of the line), close to the word.
+            $start = $at + strlen($found);
+            $end = $hits[0][$k + 1][1] ?? strlen($text);
+            $segment = mb_strcut($text, $start, $end - $start);
+            $segment = explode("\n", $segment)[0];
+
+            if (preg_match_all('/([0-9][0-9.,]*)\s*(rb|ribu|k|jt|juta)?\b/iu', $segment, $m, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) {
+                foreach ($m as $hit) {
+                    if ($hit[0][1] > self::REACH) {
+                        break;
+                    }
+
+                    if (($value = self::value($hit[1][0], $hit[2][0] ?? '')) !== null) {
+                        $values[] = $value;
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        $values = array_values(array_unique(array_filter($values, fn (int $v) => $v > 0)));
+
+        return count($values) === 1 ? $values[0] : null;
+    }
+
+    /** "213.000" 213000, "213,000" 213000, "45rb" 45000, "1,2jt" 1200000; a bare "213" without a unit is not money. */
+    private static function value(string $digits, string $unit): ?int
+    {
+        $unit = mb_strtolower($unit);
+        $digits = rtrim($digits, '.,');
+        $multiplier = match ($unit) {
+            'rb', 'ribu', 'k' => 1000,
+            'jt', 'juta' => 1000000,
+            default => 1,
+        };
+
+        if ($multiplier > 1) {
+            $number = (float) str_replace(',', '.', str_replace('.', '', preg_match('/,\d{1,2}$/', $digits) ? $digits : str_replace(',', '', $digits)));
+
+            return (int) round($number * $multiplier);
+        }
+
+        // Thousands written with dots or commas: 213.000, 1.250.000, 213,000.
+        if (preg_match('/^\d{1,3}(?:[.,]\d{3})+$/', $digits)) {
+            return (int) preg_replace('/\D/', '', $digits);
+        }
+
+        return preg_match('/^\d{4,}$/', $digits) ? (int) $digits : null;
+    }
+}

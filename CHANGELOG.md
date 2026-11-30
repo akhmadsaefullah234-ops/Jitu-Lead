@@ -4,6 +4,14 @@
 
 ### JITU LEAD
 
+* AI tidak membalas lagi setelah CS merinci pesanan (Prompt AB, 30-11-2026, lead #1251): setelah AI menyerahkan
+  pesanan ke CS karena ongkir/tujuan dan CS membalas, atau CS menulis rincian dengan total, AI tidak mengirim apa pun
+  sampai CS menekan "Serahkan kembali ke AI" di Inbox, pesanan ditutup lalu ada pesanan baru, atau lewat batas Arahan AI
+  (bawaan 24 jam sejak pesan CS terakhir). "Ongkir sedang dicek" paling banyak sekali per serah-terima. Pembeli yang
+  menyetujui rincian CS ditandai "Pembeli menyetujui, catat pesanan" dengan notifikasi CS dan total sebagai usulan di
+  Hubungkan resi. Hubungkan resi pada lead tanpa pesanan meminta produk, ongkir, total dan menyimpannya sebelum Purchase.
+  Lead kedua dari nomor lain dengan nama dan alamat sama ditandai "Kemungkinan ganda"; AI tidak memprosesnya tanpa CS.
+
 * Toko online tahap 1 (Prompt AA, 30-11-2026): etalase per agensi di subdomain bawaan atau domain sendiri (saklar
   bawaan mati, hanya pengelola yang menyalakan di /admin > Agensi > Toko online); beranda, kategori, produk dengan foto,
   varian, harga coret, dan stok; keranjang dan checkout tanpa akun dengan aturan alamat, ongkir Everpro, promo ongkir,

@@ -146,6 +146,40 @@ class Alerts
         ]);
     }
 
+    /** The buyer agreed to the details CS wrote (App\Ai\CsHold): CS records the order, the AI did not answer. */
+    public function buyerAgreed(Lead $lead, ?int $total): void
+    {
+        $tenant = $this->current->get();
+
+        if ($tenant === null) {
+            return;
+        }
+
+        $this->send($this->recipients($tenant, $lead, withAdmins: true), 'notify_messages', [
+            'title' => 'Pembeli menyetujui, catat pesanan',
+            'body' => collect([$lead->name, $total !== null ? 'total Rp'.number_format($total, 0, ',', '.') : null])->filter()->implode(' · '),
+            'url' => Inbox::getUrl(['lead' => $lead->getKey()], tenant: $tenant),
+            'tag' => 'agreed-'.$lead->getKey(),
+        ]);
+    }
+
+    /** A form lead that looks like another lead's order from a different number (App\Ai\DuplicateOrder). */
+    public function possibleDuplicate(Lead $lead, Lead $other): void
+    {
+        $tenant = $this->current->get();
+
+        if ($tenant === null) {
+            return;
+        }
+
+        $this->send($this->recipients($tenant, $lead, withAdmins: true), 'notify_leads', [
+            'title' => 'Kemungkinan pesanan ganda',
+            'body' => collect([$lead->name, 'sama dengan lead #'.$other->getKey()])->filter()->implode(' · '),
+            'url' => LeadResource::getUrl('edit', ['record' => $lead], tenant: $tenant),
+            'tag' => 'duplicate-'.$lead->getKey(),
+        ]);
+    }
+
     /** @return Collection<int, User> */
     private function recipients(Tenant $tenant, Lead $lead, bool $withAdmins): Collection
     {
