@@ -2,6 +2,7 @@
 
 namespace App\Shipping\Shipments;
 
+use App\Ai\AdminAmounts;
 use App\Automation\StageAutomation;
 use App\Enums\StageType;
 use App\Jobs\CreateShipment;
@@ -133,6 +134,12 @@ class Shipments
         $draft->problems = array_merge($draft->problems, $this->leadProblems($lead));
         $draft->items = $this->items($lead);
         $draft->goodsTotal = array_sum(array_map(fn ($i) => $i['price'] * $i['quantity'], $draft->items));
+
+        // An order recorded from the admin's details (App\Ai\AdminAmounts): the goods are the agreed total less the
+        // agreed shipping, so the courier collects that total, as the buyer was told.
+        if ($draft->items !== [] && ($agreed = AdminAmounts::recorded($lead)) !== null && $agreed['total'] > $agreed['ongkir']) {
+            $draft->goodsTotal = $agreed['total'] - $agreed['ongkir'];
+        }
         $draft->itemValue = $draft->goodsTotal;
         $draft->description = Str::limit(implode(', ', array_map(fn ($i) => $i['name'].' x'.$i['quantity'], $draft->items)), 150, '');
         $draft->weightGrams = $this->weight($lead);

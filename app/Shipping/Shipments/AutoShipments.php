@@ -2,6 +2,7 @@
 
 namespace App\Shipping\Shipments;
 
+use App\Ai\AdminAmounts;
 use App\Automation\RetailStages;
 use App\LeadForms\FormFields;
 use App\Leads\AddressCheck;
@@ -167,6 +168,7 @@ class AutoShipments
 
         if ($problems !== []) {
             $this->mark($lead, self::SKIPPED, 'Resi otomatis tidak dibuat: '.implode(', ', $problems).'. Buat resi manual.');
+            $this->tellManual($lead);
 
             return false;
         }
@@ -186,6 +188,7 @@ class AutoShipments
 
         if ($problems !== []) {
             $this->mark($lead, self::SKIPPED, 'Resi otomatis tidak dibuat: '.implode(' ', array_map(fn ($p) => rtrim($p, '.').'.', $problems)).' Buat resi manual.');
+            $this->tellManual($lead);
 
             return false;
         }
@@ -364,6 +367,17 @@ class AutoShipments
         Log::warning('Automatic resi failed', ['tenant' => $this->current->id(), 'lead' => $lead->getKey()]);
 
         return false;
+    }
+
+    /**
+     * An order the AI recorded from the admin's details (App\Ai\AdminAmounts) whose scheduled resi could not be made:
+     * CS is told why, so the order is not missed (the lead also stays in the list of resi to make by hand).
+     */
+    private function tellManual(Lead $lead): void
+    {
+        if (AdminAmounts::recorded($lead) !== null) {
+            $this->notices->alertLead($lead, 'Pesanan perlu resi manual', 'Pesanan dari rincian admin sudah dicatat AI (closing). '.$lead->auto_shipment_note);
+        }
     }
 
     private function mark(Lead $lead, string $state, string $note): void

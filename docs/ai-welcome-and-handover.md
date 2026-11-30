@@ -52,8 +52,21 @@ amount after the current order started, and the order is not recorded and has no
 (`App\Ai\AdminAmounts`, Prompt AE, lead #1251):
 
 - the AI never sends "ongkir sedang dicek" and does not hand the chat over again for the shipping or the destination;
-  nothing is priced, COD-checked or recorded by the AI (the shop tools are not offered);
-- a plain yes ("iya sudah sesuai", "ok") gets "Baik kak, pesanannya kami proses ya 🙏" once, without the model;
+  nothing is priced or COD-checked by the AI and the shop tools are not offered;
+- the buyer's acceptance (a plain yes, "iya sudah sesuai", "ok", or only the way of paying, "COD", "transfer aja")
+  records the order without the model (Prompt AF): the usual order action (`RecordOrder` with the admin's figures),
+  products, variant, quantity and address from the chat and the lead with the admin's product line, "Warna:",
+  "Jumlah:", "Alamat:", "Nama:" and courier winning; the admin's total and paid shipping ("Diskon ongkir" taken off)
+  are written as they are (`shipping_cost_source` null, activity meta `rincian_admin`), never priced again, also where
+  the destination cannot be priced. The stage moves as for any closing (one Purchase), a transfer gets the usual
+  payment instruction with the admin total and is never taken as paid, and no COD check is sent again;
+- the way of paying unknown (buyer's reply, admin message, lead): only that is asked, once, then the order is recorded;
+- a yes inside the agent's pause is answered once the pause ends (the reply job runs again then);
+- resi otomatis runs as usual, collecting the admin total on COD (`Shipments::draft` goods = total less shipping); when
+  it cannot be made (place not found, courier unclear, address part missing) the order stays recorded, the lead stays in
+  the list of resi to make by hand, and CS gets a notification "Pesanan perlu resi manual" with the reason;
+- totals that disagree or cannot be read for certain: the short "Baik kak, pesanannya kami proses ya 🙏", a handoff and
+  a notification "Pesanan perlu dicek CS"; the model itself never says the order is processed (such an answer goes to CS);
 - other messages are answered as usual, but an answer naming another shipping cost or total is not sent and goes to CS;
   an answer saying the shipping is being checked is written again once.
 

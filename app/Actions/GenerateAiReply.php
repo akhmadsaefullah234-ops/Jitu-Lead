@@ -50,6 +50,8 @@ use App\Models\WaConversation;
 use App\Models\WaMessage;
 use App\Payments\PaymentInstructions;
 use App\Shipping\CourierChoice;
+use App\Shipping\Shipments\StatusNotices;
+use App\Shipping\ShippingQuote;
 use App\Shipping\ShippingSettings;
 use App\Support\CurrentTenant;
 use App\WhatsApp\MessageContent;
@@ -240,11 +242,20 @@ class GenerateAiReply
         // nothing is priced, checked or recorded again, and "ongkir sedang dicek" never goes out over it.
         $admin = $retail && $shop !== null ? AdminAmounts::current($lead, $conversation, $text) : null;
 
-        // A plain yes to the admin's details gets one short reply, with no model needed.
-        if ($admin !== null && AdminAmounts::agrees($text) && ! AdminAmounts::agreedReplySent($conversation, $admin['message'])) {
-            return $mode === AiMode::Draft
-                ? $this->draft($inbound, AdminAmounts::AGREED_REPLY, AiDraft::PENDING, null, false)
-                : $this->sendAutomatically($inbound, AdminAmounts::AGREED_REPLY, [], [], false);
+        // The buyer accepts the admin's details (a plain yes, or only the way of paying): the order is recorded with the
+        // admin's total and shipping, like any closing, with no model needed (Prompt AF).
+        if ($admin !== null && $lead !== null && AdminAmounts::accepts($text)) {
+            // Within the short pause after an agent's message the yes is kept, and answered once the pause is over.
+            // (A queue that runs jobs at once cannot wait: the pending draft of before.)
+            if ($mode === AiMode::Auto && $conversation->aiPaused() && $conversation->ai_paused_until->lessThan(now()->addDay()) && config('queue.default') !== 'sync') {
+                GenerateAiReplyJob::dispatch((int) $this->current->id(), $inbound->getKey(), $afterHours)->delay($conversation->ai_paused_until->copy()->addSeconds(5));
+
+                return null;
+            }
+
+            if (($done = $this->adminOrder($inbound, $mode, $tenant, $lead, $conversation, $admin, $text)) !== null) {
+                return $done;
+            }
         }
 
         // A property type the client names ("harga tipe 36/72?") is read even before the lead has a product.
@@ -612,6 +623,11 @@ class GenerateAiReply
                 if (AdminAmounts::differs($answer, $admin) || ShopTools::inventsShippingCost($answer, $calls, $given)) {
                     return $this->handoffTo($inbound, AdminAmounts::DIFFERENT_REASON, true);
                 }
+
+                // Never "pesanannya kami proses" from the model: only an order the system recorded may be called processed.
+                if (AdminAmounts::claimsProcessed($answer)) {
+                    return $this->handoffTo($inbound, AdminAmounts::CONFLICT_REASON.': pembeli menyetujui dengan kata-kata lain', true);
+                }
             }
 
             // A shop's AI only quotes shipping costs and totals a check returned: the check runs and the answer is
@@ -778,6 +794,45 @@ class GenerateAiReply
         }
 
         return $draft;
+    }
+
+    /**
+     * The buyer accepted the admin's details (App\Ai\AdminAmounts): the order goes out recorded with the admin's total
+     * and shipping, through the usual order action (stage, Purchase, payment instruction, resi otomatis), once the
+     * reply is really sent. Only the way of paying is asked when it is not known (once). Details that cannot be read
+     * for certain go to CS, who is told, with the short "kami proses" reply. Null: the model answers as usual.
+     */
+    private function adminOrder(WaMessage $inbound, AiMode $mode, Tenant $tenant, Lead $lead, WaConversation $conversation, array $admin, string $text): ?AiDraft
+    {
+        $plan = AdminAmounts::order($tenant, $lead, $inbound, $admin, $text);
+
+        if ($plan['status'] === 'conflict') {
+            if (AdminAmounts::agreedReplySent($conversation, $admin['message'])) {
+                return $this->handoffTo($inbound, AdminAmounts::CONFLICT_REASON.': '.$plan['reason']);
+            }
+
+            app(StatusNotices::class)->alertLead($lead, 'Pesanan perlu dicek CS', 'Pembeli menyetujui rincian admin, tetapi pesanan tidak bisa dicatat otomatis: '.$plan['reason'].'.');
+
+            return $this->safeReplyAndHandoff($inbound, $mode, null, null, AdminAmounts::CONFLICT_REASON.': '.$plan['reason'], AdminAmounts::AGREED_REPLY);
+        }
+
+        if ($plan['status'] === 'payment') {
+            if (AdminAmounts::paymentAsked($conversation, $admin['message'])) {
+                return null;
+            }
+
+            return $mode === AiMode::Draft
+                ? $this->draft($inbound, AdminAmounts::PAYMENT_QUESTION, AiDraft::PENDING, null, false)
+                : $this->sendAutomatically($inbound, AdminAmounts::PAYMENT_QUESTION, [], [], false);
+        }
+
+        $payment = (string) $plan['input']['pembayaran'];
+        $reply = OrderConfirmation::fallback(['total_teks' => ShippingQuote::rupiah($plan['admin']['total'])], $payment, [], $tenant);
+        $actions = [['type' => 'order', 'input' => $plan['input'], 'result' => ['status' => 'tercatat', 'total' => $plan['admin']['total']], 'admin' => $plan['admin']]];
+
+        return $mode === AiMode::Draft
+            ? $this->draft($inbound, $reply, AiDraft::PENDING, null, false, [], $actions)
+            : $this->sendAutomatically($inbound, $reply, [], $actions, false);
     }
 
     /**
@@ -1246,10 +1301,19 @@ class GenerateAiReply
                 $actions[$i]['applied'] = true;
 
                 try {
-                    $actions[$i]['outcome'] = app(RecordOrder::class)($lead->refresh(), $action['input'], $actor, $by);
+                    $actions[$i]['outcome'] = app(RecordOrder::class)($lead->refresh(), $action['input'], $actor, $by, is_array($action['admin'] ?? null) ? $action['admin'] : null);
                 } catch (Throwable $e) {
                     report($e);
                     $actions[$i]['outcome'] = ['status' => 'gagal', 'pesan' => $e->getMessage()];
+                }
+
+                // An order from the admin's details that was not recorded, or still needs a resi by hand: CS is told.
+                if (is_array($action['admin'] ?? null)) {
+                    try {
+                        AdminAmounts::afterRecorded($lead, $actions[$i]['outcome'], (string) ($action['input']['pembayaran'] ?? ''));
+                    } catch (Throwable $e) {
+                        report($e);
+                    }
                 }
             }
         }

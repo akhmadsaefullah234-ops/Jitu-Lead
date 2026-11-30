@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Payments\PaymentInstructions;
 use App\Shipping\Shipping;
 use App\Shipping\ShippingItem;
+use App\Shipping\ShippingOption;
 use App\Shipping\ShippingQuote;
 use App\Shipping\ShippingSettings;
 use App\Store\OutOfStock;
@@ -40,15 +41,26 @@ class RecordOrder
 
     /**
      * @param  array{items?: list<array>, alamat?: ?string, kecamatan?: ?string, kota?: ?string, provinsi?: ?string, kurir?: ?string, status?: ?string, nama?: ?string, pembayaran?: ?string}  $order
+     * @param  array{total: int, ongkir: int}|null  $admin  the total and shipping an admin wrote in the chat and the buyer agreed to
+     *                                                      (App\Ai\AdminAmounts): written as they are, never priced again, and the
+     *                                                      order is recorded even where the shipping cannot be priced
      * @return array{status: string, pesan: string, ongkir?: int, total?: ?int, tahap?: ?string}
      */
-    public function __invoke(Lead $lead, array $order, User $actor, string $by = 'agen'): array
+    public function __invoke(Lead $lead, array $order, User $actor, string $by = 'agen', ?array $admin = null): array
     {
         // No courier named: the shop's primary courier. A courier it does not use asks for an admin.
         $courier = filled($order['kurir'] ?? null) ? trim((string) $order['kurir']) : null;
         $place = LeadQuote::exactPlace($lead, $order['kota'] ?? null);
         $quote = Shipping::quote($lead->tenant, $order['kota'] ?? null, $order['provinsi'] ?? null, $order['items'] ?? [], $order['kecamatan'] ?? null,
             $courier, $order['kode_pos'] ?? $place['kode_pos'] ?? null, $order['kelurahan'] ?? $place['kelurahan'] ?? null, $lead);
+
+        if ($admin !== null && ($order['status'] ?? null) !== self::DRAFT) {
+            $quote = self::adminQuote($lead, $order, $quote, $courier, (int) $admin['ongkir']);
+
+            if ($quote === null) {
+                return ['status' => 'produk_belum_jelas', 'pesan' => 'Produk pesanan tidak dikenali.'];
+            }
+        }
 
         if (! $quote->ok()) {
             return ['status' => $quote->status, 'pesan' => $quote->message];
@@ -74,7 +86,7 @@ class RecordOrder
         }
 
         $subtotal = $quote->subtotal();
-        $total = $subtotal !== null ? $subtotal + $option->price : null;
+        $total = $admin !== null ? (int) $admin['total'] : ($subtotal !== null ? $subtotal + $option->price : null);
         // The city and province are added unless the buyer already wrote them
         $fullAddress = ClosedOrder::address($address, $order['kecamatan'] ?? null, $quote);
 
@@ -87,7 +99,7 @@ class RecordOrder
         }
 
         try {
-            $stage = $this->write($lead, $quote, $option, $fullAddress, $total, $actor, $by, $order, $payment, $isi);
+            $stage = $this->write($lead, $quote, $option, $fullAddress, $total, $actor, $by, $order, $payment, $isi, $admin !== null);
         } catch (OutOfStock $e) {
             // Stock per variant (Prompt AA): nothing was written; the buyer is offered another variant or CS takes it.
             return ['status' => self::OUT_OF_STOCK, 'pesan' => $e->getMessage().' Pesanan belum dicatat. Tawarkan varian lain atau jumlah yang tersedia; jangan menjanjikan stok.'];
@@ -97,9 +109,9 @@ class RecordOrder
     }
 
     /** @throws OutOfStock */
-    private function write(Lead $lead, ShippingQuote $quote, $option, string $fullAddress, ?int $total, User $actor, string $by, array $order, string $payment, array $isi): ?string
+    private function write(Lead $lead, ShippingQuote $quote, $option, string $fullAddress, ?int $total, User $actor, string $by, array $order, string $payment, array $isi, bool $admin = false): ?string
     {
-        return DB::transaction(function () use ($lead, $quote, $option, $fullAddress, $total, $actor, $by, $order, $payment, $isi) {
+        return DB::transaction(function () use ($lead, $quote, $option, $fullAddress, $total, $actor, $by, $order, $payment, $isi, $admin) {
             $first = $quote->items[0];
 
             // The order's counted stock (App\Store\Stock), before anything is written. A store order took its stock
@@ -137,10 +149,12 @@ class RecordOrder
                         'cod' => '. Bayar di tempat (COD)', 'other' => '. Bayar lainnya (QRIS/e-wallet)', default => '. Bayar transfer'
                     }
                     // A shop that prices with Everpro sees where this price came from (the zone table when Everpro could not answer).
-                    .(ShippingSettings::of($lead->tenant)->provider() === ShippingSettings::EVERPRO || $quote->source === ShippingSettings::EVERPRO ? '. Ongkir dari '.$quote->sourceLabel() : ''),
+                    .($admin ? '. Ongkir dan total dari rincian admin di chat'
+                        : (ShippingSettings::of($lead->tenant)->provider() === ShippingSettings::EVERPRO || $quote->source === ShippingSettings::EVERPRO ? '. Ongkir dari '.$quote->sourceLabel() : '')),
                 'meta' => ['ongkir' => $option->price, 'ongkir_normal' => $option->discount() > 0 ? $option->normalPrice : null, 'promo_ongkir' => $option->promo, 'total' => $total,
                     'berat_kg' => $quote->billableKg, 'zona' => $quote->zone, 'pembayaran' => $payment, 'sumber_ongkir' => $quote->source, 'catatan_sumber_ongkir' => $quote->sourceNote,
-                    'isi' => $isi] + (($order['pesanan_baru'] ?? false) === true ? ['pesanan_baru' => true] : []) + (isset($order['toko']) ? ['toko' => $order['toko']] : []),
+                    'isi' => $isi] + (($order['pesanan_baru'] ?? false) === true ? ['pesanan_baru' => true] : []) + (isset($order['toko']) ? ['toko' => $order['toko']] : [])
+                    + ($admin ? ['rincian_admin' => true] : []),
             ]);
 
             return $this->automation->applies() ? $this->automation->orderConfirmed($lead, $payment) : $this->moveToPayment($lead, $actor);
@@ -219,6 +233,32 @@ class RecordOrder
             'pesan' => 'Data pesanan dicatat'.($stage ? ' dan lead dipindah ke tahap '.$stage : '').'. Menunggu konfirmasi pembeli.',
             'tahap' => $stage,
         ], fn ($v) => $v !== null);
+    }
+
+    /**
+     * The order priced with the admin's shipping (App\Ai\AdminAmounts): the courier the order names (else the one
+     * priced, else the lead's or the shop's primary one), the items, city and province as far as they are known.
+     * A destination the shipping cannot price (not found, "konfirmasi admin") does not stop the order. Null when no
+     * item is known.
+     */
+    private static function adminQuote(Lead $lead, array $order, ShippingQuote $quote, ?string $courier, int $ongkir): ?ShippingQuote
+    {
+        $items = $quote->items !== [] ? $quote->items : Shipping::items((array) ($order['items'] ?? []));
+
+        if ($items === []) {
+            return null;
+        }
+
+        $name = $courier !== null ? ($quote->option($courier)?->courier ?? $courier)
+            : ($quote->options[0]->courier ?? $quote->primaryCourier ?? (filled($lead->courier) ? $lead->courier : null) ?? ShippingSettings::of($lead->tenant)->primaryCourier() ?? 'Kurir toko');
+
+        return $quote->copy([
+            'status' => ShippingQuote::OK, 'message' => 'Ongkir dan total dari rincian admin di chat.', 'items' => $items,
+            'options' => [new ShippingOption($name, $ongkir, null, null)],
+            'city' => $quote->city ?? ($order['kota'] ?? null), 'province' => $quote->province ?? ($order['provinsi'] ?? $lead->shipping_province),
+            // Typed by a person: never priced over (as a cost CS typed in the lead).
+            'source' => ShippingSettings::MANUAL, 'sourceNote' => 'rincian admin di chat', 'primaryCourier' => null, 'adminReason' => null,
+        ]);
     }
 
     /** Why the order is not written (App\Ai\ClosedOrder), or null to write it. */
