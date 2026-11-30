@@ -45,10 +45,43 @@ Typing in the Inbox still pauses the AI for `whatsapp.ai_typing_pause_seconds` (
 While a chat is paused (`wa_conversations.ai_paused_until`), an automatic answer is kept as a pending suggestion in the
 Inbox with the reason "Agen sedang membalas chat ini, AI tidak mengirim sendiri" and is not sent.
 
+## An order CS handles (shops, Prompt AB)
+
+`App\Ai\CsHold` (lead #1251, 30-11-2026). A shop order is CS's when:
+
+- the AI handed it over because the shipping cost or destination could not be settled (activity `cs_hold`), and a
+  person has answered in the chat since (Inbox `origin = 'agent'` or the phone), or
+- a person wrote the order's details with a clear total ("Total: Rp213.000", read by `App\Ai\CsDetails`).
+
+While it holds the AI sends nothing at all for the chat, whatever the agent pause says, and the model is not called.
+A buyer's yes ("iya sudah sesuai", "ok lanjut") is not answered: the lead gets `cs_order_agreed` ("Pembeli menyetujui,
+catat pesanan") with the total, shipping and discount when clearly written, CS gets a push notification, and the
+Inbox shows "Pembeli setuju". "Hubungkan resi" starts from that total.
+
+It ends when CS presses **Serahkan kembali ke AI** in the Inbox (`cs_hold_released`, which also clears the agent
+pause), when the order closed (parcel or shipping stage) after the hold began and a new order starts (a new draft
+order or the form's order message), or after `cs_hold_hours` (Arahan AI > Batas CS menangani pesanan, default 24)
+since the last message CS sent in it. Before CS answers, the AI keeps answering other questions as before.
+
+`GenerateAiReply::SHIPPING_CHECK_REPLY` ("ongkir sedang dicek") is sent at most once per hold (`shipping_check_sent`);
+a second shipping handoff in the same hold is silent.
+
+**Possible duplicates** (`App\Ai\DuplicateOrder`, lead #1252): a lead from another number with the same name and
+shipping address as a lead of the last 14 days is marked `possible_duplicate` ("Kemungkinan ganda", push to CS) when the
+form is sent or the buyer writes. The AI does not process it until CS presses Serahkan kembali ke AI. Leads are never
+merged.
+
+**Hubungkan resi without an order** (`App\Shipping\Shipments\LinkOrder`): a lead with no `deal_value` and no
+`order_items` is asked for products, shipping and total (from the agreed total, Everpro's order, or the lead). They are
+saved on the lead before the parcel is linked, with item prices summing to total minus shipping, so the single
+Purchase carries that value. A failed link puts the lead back as it was.
+
 ## Behaviour for existing agencies
 
 - No welcome attachments until items are chosen.
 - Pauses unchanged until set (5 minutes after an agent message, none after a handoff).
+- **Changed for shops (Prompt AB):** the CS hold above applies to every shop with no switch; property and digital
+  agencies are unchanged.
 - The property follow-ups are switched on only by the button.
 - **Changed for property agencies:** a follow-up sequence step is no longer sent to a lead a person already answered
   in that stage (Inbox or phone). Inbox messages sent before this change carry no origin, so only phone replies and

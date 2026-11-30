@@ -42,6 +42,9 @@
         .wa-route.warn summary::before { content: "⚠ "; }
         .wa-route.warn[open] summary { white-space: normal; }
         .wa-route.warn p { margin: 0; padding: 0 .55rem .4rem; }
+        .wa-hold { flex: none; margin: .3rem .7rem 0; padding: .35rem .6rem; font-size: .8rem; border-radius: .5rem; background: #eff6ff; color: #1e3a8a; display: flex; flex-wrap: wrap; gap: .35rem .6rem; align-items: center; }
+        .wa-hold button { font-weight: 600; text-decoration: underline; }
+        .dark .wa-hold { background: #172554; color: #dbeafe; }
         .wa-paused { flex: none; margin: .3rem .7rem 0; font-size: .75rem; color: var(--gray-500); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .dark .wa-route.warn { background: #451a03; color: #fde68a; border-color: #78350f; }
         .dark .wa-chip { background: var(--gray-800); color: var(--gray-200); }
@@ -156,7 +159,7 @@
             @endif
             @forelse ($conversations as $c)
                 <button type="button" class="wa-item" wire:key="c-{{ $c->id }}" wire:click="open({{ $c->lead_id }})" aria-current="{{ $conversation?->id === $c->id ? 'true' : 'false' }}">
-                    <div class="n"><span>{{ $c->lead->name }}</span>@if ($c->lead->spamReasons())<span class="wa-spam" title="{{ implode(', ', $c->lead->spamReasons()) }}">Dicurigai spam</span>@endif@if ($why = $parcelAttention[$c->lead_id] ?? null)<span class="wa-act" title="Follow-up paket berhenti: {{ $why }}">Perlu tindakan</span>@endif@if (isset($closings[$c->lead_id]) || $c->unread_count)<span class="wa-tags">@if (($closings[$c->lead_id]['kind'] ?? null) === \App\Shipping\Shipments\InboxShipping::PICKUP_FAILED)<span class="wa-fail" title="{{ \App\Shipping\Shipments\InboxShipping::PICKUP_FAILED_TOOLTIP }}" aria-label="{{ \App\Shipping\Shipments\InboxShipping::PICKUP_FAILED_TOOLTIP }}">Gagal jemput</span>@elseif (isset($closings[$c->lead_id]))<span class="wa-ok" title="{{ \App\Shipping\Shipments\InboxShipping::TOOLTIP }}" aria-label="{{ \App\Shipping\Shipments\InboxShipping::TOOLTIP }}">OK</span>@endif @if ($c->unread_count)<span class="wa-badge">{{ $c->unread_count }}</span>@endif</span>@endif</div>
+                    <div class="n"><span>{{ $c->lead->name }}</span>@if ($c->lead->spamReasons())<span class="wa-spam" title="{{ implode(', ', $c->lead->spamReasons()) }}">Dicurigai spam</span>@endif@if ($why = $parcelAttention[$c->lead_id] ?? null)<span class="wa-act" title="Follow-up paket berhenti: {{ $why }}">Perlu tindakan</span>@endif@if (isset($agreedMarks[$c->lead_id]))<span class="wa-act" title="Pembeli menyetujui rincian dari CS. Catat pesanan atau hubungkan resi.">Pembeli setuju</span>@endif@if (isset($duplicateMarks[$c->lead_id]))<span class="wa-spam" title="Nama dan alamat formulir sama dengan lead lain dari nomor berbeda. AI tidak memproses pesanannya tanpa CS.">Kemungkinan ganda</span>@endif@if (isset($closings[$c->lead_id]) || $c->unread_count)<span class="wa-tags">@if (($closings[$c->lead_id]['kind'] ?? null) === \App\Shipping\Shipments\InboxShipping::PICKUP_FAILED)<span class="wa-fail" title="{{ \App\Shipping\Shipments\InboxShipping::PICKUP_FAILED_TOOLTIP }}" aria-label="{{ \App\Shipping\Shipments\InboxShipping::PICKUP_FAILED_TOOLTIP }}">Gagal jemput</span>@elseif (isset($closings[$c->lead_id]))<span class="wa-ok" title="{{ \App\Shipping\Shipments\InboxShipping::TOOLTIP }}" aria-label="{{ \App\Shipping\Shipments\InboxShipping::TOOLTIP }}">OK</span>@endif @if ($c->unread_count)<span class="wa-badge">{{ $c->unread_count }}</span>@endif</span>@endif</div>
                     <div class="p">{{ $c->lead->phone }} · {{ $c->last_message_at?->diffForHumans() }}</div>
                     @if ($preview = \App\WhatsApp\MessageContent::preview($c->latestMessage))<div class="p wa-last" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ $c->latestMessage->direction === 'out' ? 'Anda: ' : '' }}{{ $preview }}</div>@endif
                     @if ($seesAll && $c->lead->owner)<div class="p">Agen: {{ $c->lead->owner->name }}</div>@endif
@@ -336,6 +339,11 @@
                             <button type="button" wire:click="discardAiDraft({{ $aiDraft->id }})" style="margin-left:.75rem;color:#6b7280">Buang</button>
                         @endif
                     </div>
+                @endif
+                @if ($duplicateOf)
+                    <div class="wa-hold"><span><b>Kemungkinan ganda</b> dengan lead #{{ $duplicateOf->meta['lead_id'] ?? '?' }}: nama dan alamat formulir sama dari nomor lain. AI tidak memproses pesanan ini; lead tidak digabung.</span> <button type="button" wire:click="releaseToAi" wire:confirm="Pesanan ini terpisah dan boleh dilanjutkan AI?">Serahkan kembali ke AI</button></div>
+                @elseif ($csHold)
+                    <div class="wa-hold"><span><b>CS menangani pesanan ini.</b> AI tidak membalas sampai diserahkan kembali, paling lama sampai {{ $csHold['until']->timezone(app(\App\Support\CurrentTenant::class)->get()?->timezone ?: config('app.timezone'))->locale('id')->translatedFormat('j M H.i') }}.@if (isset($agreedMarks[$lead->id])) <b>Pembeli menyetujui, catat pesanan.</b>@endif</span> <button type="button" wire:click="releaseToAi">Serahkan kembali ke AI</button></div>
                 @endif
                 @if ($aiPausedUntil && $conversation->lead)
                     <div class="wa-paused" title="AI dijeda di chat ini sampai {{ $aiPausedUntil->format('H:i:s') }} karena Anda sedang membalas. Setelah itu AI aktif lagi sendiri.">AI dijeda sampai {{ $aiPausedUntil->format('H:i') }} karena Anda sedang membalas</div>

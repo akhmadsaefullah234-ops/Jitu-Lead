@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Actions\HandleInboundWhatsApp;
 use App\Actions\MoveLeadToStage;
 use App\Actions\ProvisionTenant;
+use App\Ai\CsHold;
 use App\Automation\RetailStages;
 use App\Enums\AiMode;
 use App\Enums\Role;
@@ -26,12 +27,14 @@ use App\Mail\ShipmentNeedsAction;
 use App\Mail\ShipmentWaitsForBalance;
 use App\Models\AiDraft;
 use App\Models\CarrierAccount;
+use App\Models\ConversionEvent;
 use App\Models\LabelBatch;
 use App\Models\Lead;
 use App\Models\Property;
 use App\Models\Shipment;
 use App\Models\ShipmentNotice;
 use App\Models\Tenant;
+use App\Models\TrackingSetting;
 use App\Models\User;
 use App\Models\WaChannel;
 use App\Models\WaMessage;
@@ -43,6 +46,7 @@ use App\Shipping\Carriers\ShipmentStatus;
 use App\Shipping\Shipments\AutoShipments;
 use App\Shipping\Shipments\LabelSheet;
 use App\Shipping\Shipments\LabelStore;
+use App\Shipping\Shipments\LinkOrder;
 use App\Shipping\Shipments\LinkPayment;
 use App\Shipping\Shipments\ProviderLocations;
 use App\Shipping\Shipments\ResiImport;
@@ -50,6 +54,7 @@ use App\Shipping\Shipments\Shipments;
 use App\Support\CurrentTenant;
 use App\Support\PhoneNumber;
 use App\Support\SpreadsheetReader;
+use App\Tracking\PipelineConversions;
 use App\WhatsApp\GatewayUrlGuard;
 use App\WhatsApp\InboundMessage;
 use Carbon\CarbonImmutable;
@@ -1202,6 +1207,53 @@ class EverproShippingTest extends TestCase
         $this->assertSame([], LinkPayment::warnings($lead, null, true, null, 'SPX Standard', 'SPXID064512345678'));
         $this->assertSame([], LinkPayment::warnings($lead, null, true, null, 'JNE REG', '001798295816'), 'A number with no telling shape is never questioned.');
         $this->assertSame('J&T', LinkPayment::awbBrand('JX3935126318'));
+    }
+
+    /**
+     * Prompt AB (#1251): a resi linked on a lead whose order CS settled by hand (no deal_value, shipping_cost or
+     * order_items). The form asks for products, shipping and total, starting from what the buyer agreed to; they are
+     * saved before the parcel is linked, so the one Purchase carries total minus shipping.
+     */
+    public function test_linking_a_resi_on_a_lead_without_an_order_asks_for_it_first_and_sends_one_purchase_with_its_value(): void
+    {
+        $this->configure();
+        $this->actingInTenant($this->adminOf($this->shop), $this->shop);
+        $lead = $this->order('cod', '6281234567895', ['order_items' => null, 'shipping_cost' => null, 'deal_value' => null, 'quantity' => 1,
+            'stage_id' => (new RetailStages)->stage(RetailStages::ORDER)->id]);
+        $this->inShop(function () use ($lead) {
+            TrackingSetting::create(['meta_pixel_id' => '1234567890', 'credentials' => ['meta_capi_token' => 'meta-secret'],
+                'pipeline_events' => ['enabled' => true, 'hot' => null, 'stages' => [(new RetailStages)->stage(RetailStages::SHIPPING)->id => 'Purchase']]]);
+            $lead->activities()->create(['type' => CsHold::AGREED, 'body' => CsHold::AGREED_LABEL, 'meta' => ['total' => 213000, 'ongkir' => 45000]]);
+        });
+
+        // An order already on the lead: nothing more is asked.
+        $this->assertFalse(LinkOrder::needed($this->packed()));
+
+        $page = Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->mountAction('linkShipment')
+            ->assertSchemaStateSet(['order_total' => 213000, 'shipping_cost' => 45000, 'cod_amount' => 213000], 'mountedActionSchema0');
+        $page->fillForm(['order_total' => null], 'mountedActionSchema0')->fillForm(['awb' => 'JNE7700119920', 'courier' => 'JNE', 'payment' => 'cod', 'notify' => true], 'mountedActionSchema0')
+            ->callMountedAction()->assertHasActionErrors(['order_total' => 'required']);
+        $this->assertNull($this->inShop(fn () => Shipment::latestFor($lead)), 'Nothing is linked without the order.');
+
+        $page->fillForm(['order_total' => 213000, 'checked' => true], 'mountedActionSchema0')->callMountedAction()->assertHasNoActionErrors()->assertNotified('Resi terhubung');
+
+        $fresh = $this->inShop(fn () => $lead->fresh());
+        $this->assertSame([213000, 45000], [(int) $fresh->deal_value, (int) $fresh->shipping_cost]);
+        $this->assertSame([['product_id' => $this->bag->id, 'name' => 'Tas Badminton', 'variant' => 'Hitam', 'quantity' => 1, 'price' => 168000]], $fresh->order_items);
+        $this->assertSame(168000, $this->inShop(fn () => PipelineConversions::customData($fresh)['value']), 'Purchase is worth the products: total minus shipping.');
+        $this->assertSame(RetailStages::SHIPPING, $this->inShop(fn () => (new RetailStages)->keyOf($fresh->stage)));
+        $this->assertSame(1, $this->inShop(fn () => ConversionEvent::query()->where('lead_id', $lead->id)->where('event_name', 'Purchase')->count()));
+        $this->assertNull($this->inShop(fn () => CsHold::suggestion($fresh)), 'The agreed total is used up once the parcel is linked.');
+
+        // A failed link puts the lead's order back as it was, without its note.
+        $other = $this->order('cod', '6281234567896', ['order_items' => null, 'shipping_cost' => null, 'deal_value' => null, 'stage_id' => (new RetailStages)->stage(RetailStages::ORDER)->id]);
+        $this->inShop(function () use ($other) {
+            $before = LinkOrder::save($other, [['product_id' => $this->bag->id, 'variant' => 'Hitam', 'quantity' => 1]], 10000, 200000, null);
+            $this->assertSame(200000, (int) $other->fresh()->deal_value);
+            LinkOrder::restore($other, $before);
+        });
+        $this->assertSame([null, null, 0], $this->inShop(fn () => [$other->fresh()->deal_value, $other->fresh()->order_items,
+            $other->activities()->where('type', 'note')->where('meta->from', 'link_resi')->count()]));
     }
 
     /** A parcel linked before this change: "manual", no payment kept, so it says Transfer. */
