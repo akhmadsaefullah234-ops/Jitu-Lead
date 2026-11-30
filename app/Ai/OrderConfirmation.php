@@ -170,6 +170,15 @@ class OrderConfirmation
             : 'Nomor rumah atau patokan rumahnya apa kak?';
     }
 
+    /**
+     * The order the chat holds for a confirmation that is not a reply to a summary (App\Ai\AdminAmounts): the order
+     * the AI drafted in this chat, else what the lead holds, with the courier and way of paying read from $text.
+     */
+    public static function chatOrder(Tenant $tenant, Lead $lead, WaMessage $inbound, string $text): array
+    {
+        return self::orderInput($tenant, $lead, $text, self::draftedOrder($inbound));
+    }
+
     /** catat_pesanan input from the order the AI drafted, else what the lead holds, and the summary text. */
     private static function orderInput(Tenant $tenant, Lead $lead, string $text, ?array $draft): array
     {

@@ -4,6 +4,18 @@
 
 ### JITU LEAD
 
+* Pesanan dengan rincian manual admin tetap diproses AI sampai closing dan resi (Prompt AF, 30-11-2026, susulan #157,
+  lead #1251): saat angka admin berlaku (`AdminAmounts`) dan pembeli menyetujui (ya biasa, atau hanya memilih COD/transfer),
+  pesanan dicatat otomatis lewat alur catat pesanan yang ada dengan ongkir dan total dari admin (tidak dihitung ulang,
+  diskon ongkir dikurangkan), produk/varian/jumlah/alamat dari chat dan lead (tulisan admin menang), lalu pindah tahap
+  seperti closing biasa dengan satu Purchase. Cara bayar belum diketahui: AI hanya menanyakan itu sekali. Transfer
+  mengikuti alur transfer (instruksi bayar dengan total admin, tidak dianggap lunas); konfirmasi COD tidak diulang.
+  Persetujuan dalam jeda "AI diam setelah agen membalas" dijawab begitu jeda selesai. Resi otomatis memungut COD sebesar
+  total admin; bila resi tidak bisa dibuat, pesanan tetap closing, tetap di daftar resi manual, dan CS mendapat
+  notifikasi "Pesanan perlu resi manual" berisi alasannya. Total yang bertentangan atau tidak pasti: diserahkan ke CS
+  dengan notifikasi "Pesanan perlu dicek CS"; AI tidak pernah menulis "pesanan diproses" tanpa pesanan tercatat. Admin
+  yang menutup sendiri tidak menghasilkan catatan atau Purchase kedua. Tanpa migrasi, layar, kolom, atau setelan baru.
+  Belum di-deploy.
 * Kembali ke alur sebelum #154, dengan satu perbaikan (Prompt AE, 30-11-2026, lead #1251, menggantikan Prompt AB
   dan AD): perubahan aplikasi #154 (AI diam saat CS menangani, `CsHold`, "Kemungkinan ganda", isian rincian di
   "Hubungkan resi", setelan `cs_hold_hours`), #155 (`AdminFacts`, penanda [AI]/[Admin] di riwayat) dan bagian ongkir
