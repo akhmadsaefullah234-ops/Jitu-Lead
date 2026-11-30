@@ -170,6 +170,8 @@ class SessionManager {
           session.status = 'connected';
           session.qr = null;
           session.retries = 0;
+          // Operational line (Prompt AC): after a restart every number should log this once.
+          this.log?.info({ id }, 'sesi WhatsApp tersambung');
           try {
             fs.writeFileSync(path.join(this.dir(id), V7), '1', { mode: 0o640 });
           } catch (err) {

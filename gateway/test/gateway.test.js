@@ -613,7 +613,8 @@ test('label: GET /sessions/:id/labels dan POST chat-labels memasang label; tak d
   assert.deepEqual([personal.status, personal.body], [422, { error: 'not_business' }]);
   assert.equal(added.length, 1, 'tidak pernah membuat label baru atau memasang di akun pribadi');
 
-  assert.deepEqual(logs.map((l) => [l.chat, l.label]), [['…7890', 'Lead']], 'log hanya 4 digit terakhir dan nama label');
+  assert.deepEqual(logs.filter((l) => l.label).map((l) => [l.chat, l.label]), [['…7890', 'Lead']], 'log hanya 4 digit terakhir dan nama label');
+  assert.deepEqual(logs.filter((l) => l.t === 'sesi WhatsApp tersambung').map((l) => l.id), [SID], 'status koneksi tetap tercatat');
 
   // Label diingat di disk: setelah restart tetap dikenal.
   const again = new SessionManager({ config: { apiKey: KEY, dataDir: g.dataDir, maxSessions: 2, webhookTimeoutMs: 100 }, connector: () => ({}), post: async () => {} });
@@ -842,4 +843,78 @@ test('connector: dengan keepMedia, file besar dikirim sebagai fetch: true tanpa 
   await new Promise((r) => setTimeout(r, 30));
   assert.deepEqual(kept, [['BIGVIDEO1', 3000]]);
   assert.deepEqual(got[0].media, { mime_type: 'video/mp4', bytes: 3000, seconds: 30, fetch: true });
+});
+
+test('log: objek sesi Signal (SessionEntry, kunci) dari console pustaka tidak tercetak; log gateway sendiri tetap', () => {
+  const pino = require('pino');
+  const { quietLibraryConsole } = require('../src/quiet');
+  const SessionRecord = require('libsignal/src/session_record');
+  const lines = [];
+  const stream = { write: (s) => lines.push(s) };
+  const printed = [];
+  const methods = ['log', 'info', 'warn', 'error', 'debug', 'trace'];
+  const before = Object.fromEntries(methods.map((m) => [m, console[m]]));
+  methods.forEach((m) => { console[m] = (...args) => printed.push([m, args]); });
+
+  const key = crypto.randomBytes(32);
+  const run = (level) => {
+    lines.length = 0;
+    printed.length = 0;
+    const log = pino({ level }, stream);
+    const restore = quietLibraryConsole(log);
+    try {
+      const record = new SessionRecord();
+      const entry = SessionRecord.createEntry();
+      entry.registrationId = 1234;
+      entry.currentRatchet = { rootKey: key, ephemeralKeyPair: { pubKey: key, privKey: key }, lastRemoteEphemeralKey: key, previousCounter: 0 };
+      entry.indexInfo = { baseKey: key, baseKeyType: 1, closed: -1, used: Date.now(), created: Date.now(), remoteIdentityKey: key };
+      record.setSession(entry);
+      record.closeSession(entry); // console.info("Closing session:", session)
+      record.closeSession(entry); // console.warn("Session already closed", session)
+      record.openSession(entry); // console.info("Opening session:", session)
+      log.warn({ code: 428 }, 'koneksi WhatsApp terputus');
+      log.error({ err: 'timeout' }, 'webhook gagal dikirim');
+      console.warn('pesan gateway sendiri');
+    } finally {
+      restore();
+    }
+  };
+
+  try {
+    for (const level of ['info', 'debug']) {
+      run(level);
+      const out = lines.join('') + JSON.stringify(printed.map(([, args]) => args.map(String)));
+      assert.doesNotMatch(out, /SessionEntry|_chains|currentRatchet|rootKey|privKey/);
+      assert.ok(!out.includes(key.toString('base64')) && !out.includes(key.toString('hex')), 'kunci tidak pernah tercetak');
+      assert.match(out, /koneksi WhatsApp terputus/);
+      assert.match(out, /webhook gagal dikirim/);
+      assert.deepEqual(printed.map(([m, args]) => [m, args[0]]), [['warn', 'pesan gateway sendiri']], 'console milik gateway tetap tercetak; milik pustaka tidak');
+      if (level === 'info') assert.doesNotMatch(out, /Closing session|Opening session/);
+      else assert.match(out, /Closing session/);
+    }
+  } finally {
+    Object.assign(console, before);
+  }
+});
+
+test('log: logger Baileys hanya membawa teks pendek, tanpa kunci, isi pesan, atau nomor lengkap', () => {
+  const pino = require('pino');
+  const { libraryLogger } = require('../src/quiet');
+  const lines = [];
+  const log = pino({ level: 'info' }, { write: (s) => lines.push(s) });
+  const lib = libraryLogger(log, 'warn').child({ class: 'baileys', jid: '6281234567890@s.whatsapp.net' });
+  const key = crypto.randomBytes(32);
+
+  lib.trace({ session: key }, 'trace tidak tercetak');
+  lib.info({ msg: 'x' }, 'info tidak tercetak');
+  lib.warn({ key, sessionEntry: { rootKey: key }, message: { conversation: 'alamat rumah saya' }, jid: '6281234567890@s.whatsapp.net', attempt: 2 }, 'failed to decrypt 6281234567890');
+  lib.error(new Error('Bad MAC ' + key.toString('base64')));
+
+  const out = lines.join('');
+  assert.equal(lines.length, 2);
+  assert.match(out, /failed to decrypt …7890/);
+  assert.match(out, /"attempt":2/);
+  assert.match(out, /Bad MAC/);
+  assert.doesNotMatch(out, /6281234567890|alamat rumah|rootKey|sessionEntry|trace tidak|info tidak/);
+  assert.ok(!out.includes(key.toString('base64')));
 });

@@ -5,9 +5,12 @@ const { load } = require('./config');
 const { SessionManager } = require('./sessions');
 const { createServer } = require('./server');
 const { connector } = require('./whatsapp');
+const { quietLibraryConsole } = require('./quiet');
 
 const config = load();
 const log = pino({ level: config.logLevel });
+// The Signal library prints whole session objects (keys included) to console: kept out of the journal.
+quietLibraryConsole(log);
 const sessions = new SessionManager({ config, connector: connector({ log }), log });
 
 sessions.restore();

@@ -244,7 +244,8 @@ class AdminFactsTest extends TestCase
         [$agreed] = $this->activities($lead, AdminFacts::AGREED);
         $this->assertSame(['total' => 213000, 'ongkir' => 44000, 'diskon' => 30000, 'pembayaran' => 'cod'],
             array_intersect_key($agreed->meta, array_flip(['total', 'ongkir', 'diskon', 'pembayaran'])), '"Diskon ongkir" is the discount.');
-        $this->assertSame(['total' => 213000, 'ongkir' => 44000, 'diskon' => 30000], $this->in(fn () => AdminFacts::suggestion($lead->fresh())));
+        // Prompt AC: the suggestion carries the shipping the buyer pays, Rp44.000 minus the Rp30.000 shipping discount.
+        $this->assertSame(['total' => 213000, 'diskon' => 30000, 'ongkir' => 14000], $this->in(fn () => AdminFacts::suggestion($lead->fresh())));
         $this->assertSame([$lead->id => AdminFacts::AGREED_LABEL], $this->in(fn () => AdminFacts::waitingRecord(collect([$lead->id]))));
         $this->assertSame([], $this->activities($lead, 'order_recorded'), 'CS records the order: no Purchase from the AI.');
 
