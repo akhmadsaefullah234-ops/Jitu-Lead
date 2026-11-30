@@ -1,6 +1,7 @@
 'use strict';
 
 const { useAtomicAuthState } = require('./authState');
+const { libraryLogger } = require('./quiet');
 
 // Baileys 7 is an ES module; load it once, lazily, from this CommonJS file.
 let libPromise;
@@ -392,7 +393,8 @@ function connector({ log, decryptWaitMs = 45000, lookupRetryMs = 3000, loadLib =
 
       const { state, saveCreds } = await useAtomicAuthState(authDir, baileys);
       const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
-      const baileysLog = log.child({ module: 'baileys' }, { level: 'warn' });
+      // Baileys' own lines keep only their text and short plain fields (no keys, message content or full numbers).
+      const baileysLog = libraryLogger(log, 'warn');
       fetchMedia = download ?? ((m) => baileys.downloadMediaMessage(m, 'buffer', {}, { logger: baileysLog, reuploadRequest: sock.updateMediaMessage }));
 
       sock = makeWASocket({

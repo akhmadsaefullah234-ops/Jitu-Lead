@@ -58,20 +58,76 @@ final class CsDetails
         return self::amount($text, 'total');
     }
 
+    /**
+     * The shipping the buyer pays (Prompt AC): "Ongkir Rp44.000, diskon ongkir Rp30.000" is Rp14.000. The shipping
+     * discount is taken off once: when the message also names the shipping after the discount ("ongkir Rp44.000,
+     * diskon ongkir Rp30.000, jadi ongkir Rp14.000"), that one is it. A discount with no word for shipping ("diskon
+     * 20rb") is the products', and leaves the shipping as written. "Gratis ongkir" without an amount is Rp0. Null when
+     * the message does not say it clearly.
+     */
+    public static function paidShipping(string $text): ?int
+    {
+        $values = self::amounts($text, 'ongkir');
+        $discount = self::amounts($text, 'diskon_ongkir');
+        $discount = count($discount) === 1 ? $discount[0] : (count($discount) > 1 ? false : null);
+
+        if ($discount === false) {
+            return null;
+        }
+
+        if ($discount === null && preg_match('/\b(?:free|gratis)\s+(?:ongkir|ongkos\s*kirim)\b/iu', $text)) {
+            return 0;
+        }
+
+        if (count($values) === 1) {
+            return $discount === null ? $values[0] : ($discount <= $values[0] ? $values[0] - $discount : null);
+        }
+
+        // Before and after the discount, both written: the smaller one, when the discount is their difference.
+        if (count($values) === 2 && $discount !== null && max($values) - $discount === min($values)) {
+            return min($values);
+        }
+
+        return null;
+    }
+
     private static function amount(string $text, string $word): ?int
     {
-        // "Diskon ongkir", "potongan ongkir", "free ongkir": a discount, not the shipping.
-        $text = (string) preg_replace('/\b(?:diskon|potongan|subsidi|free|gratis)\s+(?:ongkir|ongkos\s*kirim)\b/iu', 'diskon', $text);
-        $any = '/\b(?:'.implode('|', self::WORDS).')\b/iu';
+        $values = self::amounts($text, $word);
+
+        return count($values) === 1 ? $values[0] : null;
+    }
+
+    /**
+     * Every different amount written after the word. "diskon_ongkir" is only a discount on the shipping ("diskon
+     * ongkir Rp30.000"); for the other words such a discount counts as "diskon".
+     *
+     * @return list<int>
+     */
+    private static function amounts(string $text, string $word): array
+    {
+        $words = self::WORDS;
+        $phrase = '/\b(?:diskon|potongan|subsidi|free|gratis)\s+(?:ongkir|ongkos\s*kirim)\b/iu';
+
+        if ($word === 'diskon_ongkir') {
+            // Its own word, so "diskon 20rb" (the products') is told apart from "diskon ongkir 30rb".
+            $words['diskon_ongkir'] = 'diskonongkir';
+            $text = (string) preg_replace($phrase, 'diskonongkir', $text);
+        } else {
+            // "Diskon ongkir", "potongan ongkir", "free ongkir": a discount, not the shipping.
+            $text = (string) preg_replace($phrase, 'diskon', $text);
+        }
+
+        $any = '/\b(?:'.implode('|', $words).')\b/iu';
 
         if (! preg_match_all($any, $text, $hits, PREG_OFFSET_CAPTURE)) {
-            return null;
+            return [];
         }
 
         $values = [];
 
         foreach ($hits[0] as $k => [$found, $at]) {
-            if (! preg_match('/^'.self::WORDS[$word].'$/iu', $found)) {
+            if (! preg_match('/^'.$words[$word].'$/iu', $found)) {
                 continue;
             }
 
@@ -96,9 +152,7 @@ final class CsDetails
             }
         }
 
-        $values = array_values(array_unique(array_filter($values, fn (int $v) => $v > 0)));
-
-        return count($values) === 1 ? $values[0] : null;
+        return array_values(array_unique(array_filter($values, fn (int $v) => $v > 0)));
     }
 
     /** "213.000" 213000, "213,000" 213000, "45rb" 45000, "1,2jt" 1200000; a bare "213" without a unit is not money. */

@@ -4,6 +4,14 @@
 
 ### JITU LEAD
 
+* Ongkir "Hubungkan resi" dan log gateway (Prompt AC, 30-11-2026, susulan #154): kolom Ongkir tidak lagi diisi dari
+  tarif penyedia (shipment_price Everpro, sebelum diskon, mis. Rp44.000 padahal pembeli membayar Rp14.000). Urutan
+  isian: ongkir dari rincian admin yang disetujui pembeli (diskon ongkir dikurangkan sekali), ongkir lead, total
+  pesanan dikurangi harga katalog x jumlah bila Rp0 sampai tarif penyedia, selain itu kosong. Tarif penyedia hanya
+  tampil sebagai keterangan di bawah kolom. Gateway WhatsApp tidak lagi mencetak objek sesi Signal (SessionEntry,
+  kunci) dari console pustaka; logger Baileys hanya membawa teks pendek tersaring; log status koneksi, kesalahan,
+  dan kegagalan webhook tetap, ditambah "sesi WhatsApp tersambung". Data sesi tidak diubah. Belum di-deploy.
+
 * AI melanjutkan chat dengan memahami pesan admin, bukan diam (Prompt AD, 30-11-2026, menggantikan perilaku diam
   Prompt AB, lead #1251): riwayat dan ringkasan memori menandai pengirim [AI], [Admin], [Otomatis] (penanda tidak
   terkirim ke pembeli). Rincian yang ditulis admin (ongkir, diskon, total, cara bayar, produk, varian) menjadi fakta

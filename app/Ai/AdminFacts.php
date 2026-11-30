@@ -258,6 +258,10 @@ final class AdminFacts
      * The suggestion an agreed order leaves for the order and resi forms: the total and shipping from the admin's
      * message, while the order is not recorded or linked since. Null when there is none.
      *
+     * "ongkir" is what the buyer pays for shipping (Prompt AC): the admin's message read again with
+     * CsDetails::paidShipping, so "Ongkir Rp44.000, diskon ongkir Rp30.000" is Rp14.000. Without the message, a
+     * shipping written next to a discount is left out, since nobody can tell whose discount it was.
+     *
      * @return array{total?: int, ongkir?: int, diskon?: int}|null
      */
     public static function suggestion(Lead $lead): ?array
@@ -268,7 +272,14 @@ final class AdminFacts
             return null;
         }
 
-        return array_intersect_key((array) $agreed->meta, array_flip(['total', 'ongkir', 'diskon']));
+        $meta = (array) $agreed->meta;
+        $suggestion = array_intersect_key($meta, array_flip(['total', 'ongkir', 'diskon']));
+        $set = isset($meta['facts_id']) ? LeadActivity::query()->where('lead_id', $lead->getKey())->find($meta['facts_id']) : null;
+        $text = (string) (((array) $set?->meta)['text'] ?? '');
+        $paid = $text !== '' ? CsDetails::paidShipping($text) : (isset($meta['diskon']) ? null : ($meta['ongkir'] ?? null));
+        unset($suggestion['ongkir']);
+
+        return $suggestion + ($paid !== null ? ['ongkir' => (int) $paid] : []);
     }
 
     /** Leads (of the given ids) whose buyer agreed and whose order nobody recorded yet: the Inbox mark. */

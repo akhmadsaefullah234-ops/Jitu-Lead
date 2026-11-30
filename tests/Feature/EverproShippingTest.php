@@ -6,6 +6,7 @@ use App\Actions\HandleInboundWhatsApp;
 use App\Actions\MoveLeadToStage;
 use App\Actions\ProvisionTenant;
 use App\Ai\AdminFacts;
+use App\Ai\CsDetails;
 use App\Automation\RetailStages;
 use App\Enums\AiMode;
 use App\Enums\Role;
@@ -1254,6 +1255,79 @@ class EverproShippingTest extends TestCase
         });
         $this->assertSame([null, null, 0], $this->inShop(fn () => [$other->fresh()->deal_value, $other->fresh()->order_items,
             $other->activities()->where('type', 'note')->where('meta->from', 'link_resi')->count()]));
+    }
+
+    /** Prompt AC: the shipping a person wrote, discount taken off once. */
+    public function test_the_shipping_paid_is_read_from_the_details_with_the_shipping_discount_taken_off_once(): void
+    {
+        $this->assertSame(14000, CsDetails::paidShipping("Ongkir Rp44.000, diskon ongkir Rp30.000\nTotal Rp164.000"));
+        $this->assertSame(14000, CsDetails::paidShipping("Ongkir Rp44.000\nDiskon ongkir Rp30.000\nOngkir dibayar Rp14.000\nTotal Rp164.000"), 'The discount is taken off once.');
+        $this->assertSame(14000, CsDetails::paidShipping("Ongkir 44rb\nsubsidi ongkir 30rb"));
+        $this->assertSame(44000, CsDetails::paidShipping("Ongkir Rp44.000\nDiskon Rp20.000\nTotal Rp174.000"), "A discount that does not say shipping is the products'.");
+        $this->assertSame(0, CsDetails::paidShipping("Ongkir Rp44.000, gratis ongkir\nTotal Rp150.000"));
+        $this->assertSame(0, CsDetails::paidShipping('Ongkir Rp30.000, diskon ongkir Rp30.000'));
+        $this->assertNull(CsDetails::paidShipping('Ongkir Rp10.000, diskon ongkir Rp30.000'), 'A discount above the shipping is not clear.');
+        $this->assertNull(CsDetails::paidShipping('Total Rp164.000'));
+        $this->assertSame(['total' => 164000, 'ongkir' => 44000, 'diskon' => 30000], array_intersect_key(CsDetails::read("Ongkir Rp44.000, diskon ongkir Rp30.000\nTotal Rp164.000"), array_flip(['total', 'ongkir', 'diskon'])), 'What the AI reads is unchanged.');
+    }
+
+    /**
+     * Prompt AC: Everpro's shipment_price (Rp44.000) is the rate before the shipping discount, not the Rp14.000 the buyer
+     * paid. "Hubungkan resi" fills the shipping from the agreed admin details, the lead, or the total minus the
+     * catalogue price (only between Rp0 and the rate), else leaves it empty; the rate is only a remark.
+     */
+    public function test_linking_a_resi_never_takes_the_providers_rate_as_the_shipping_paid(): void
+    {
+        $this->configure();
+        $this->actingInTenant($this->adminOf($this->shop), $this->shop);
+        $noOrder = ['order_items' => null, 'shipping_cost' => null, 'deal_value' => null, 'quantity' => 1, 'stage_id' => (new RetailStages)->stage(RetailStages::ORDER)->id];
+        $this->remoteOrders = [self::handOrder('JNE7700119930', ['shipment_order_no' => 'TRD2026113000001', 'shipment_price' => 44000, 'total_cod' => 164000])];
+
+        // Nothing agreed, no shipping on the lead: Rp164.000 - Rp150.000 = Rp14.000, within the Rp44.000 rate.
+        $lead = $this->order('cod', '6281234567897', $noOrder);
+        Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->mountAction('linkShipment')
+            ->assertSchemaStateSet(['shipping_cost' => null], 'mountedActionSchema0')
+            ->fillForm(['awb' => 'JNE7700119930'], 'mountedActionSchema0')
+            ->assertSchemaStateSet(['order_total' => 164000, 'shipping_cost' => 14000, 'provider_rate' => 44000, 'shipping_from' => 'catalogue'], 'mountedActionSchema0')
+            ->fillForm(['courier' => 'JNE', 'payment' => 'cod', 'checked' => true], 'mountedActionSchema0')
+            ->callMountedAction()->assertHasNoActionErrors();
+        $fresh = $this->inShop(fn () => $lead->fresh());
+        $this->assertSame([164000, 14000, 150000], [(int) $fresh->deal_value, (int) $fresh->shipping_cost, $fresh->order_items[0]['price']]);
+        $this->assertSame('Perkiraan: total pesanan dikurangi harga katalog produk. Periksa dulu. Tarif penyedia (order Everpro TRD2026113000001): Rp44.000, sebelum diskon. Bukan ongkir yang dibayar pembeli.',
+            ShipmentActions::linkShippingHelp(14000, 'catalogue', 44000, 'TRD2026113000001'), 'The rate is only a remark under the field.');
+
+        // The total minus the catalogue price above the rate, or below Rp0, or no rate: left for CS to fill.
+        $other = $this->order('cod', '6281234567898', $noOrder);
+        $this->inShop(function () use ($other) {
+            $this->assertSame(['value' => null, 'from' => null], LinkOrder::shipping($other, 200000, 44000));
+            $this->assertSame(['value' => null, 'from' => null], LinkOrder::shipping($other, 140000, 44000));
+            $this->assertSame(['value' => null, 'from' => null], LinkOrder::shipping($other, 164000, null));
+            $this->assertSame(['value' => 0, 'from' => 'catalogue'], LinkOrder::shipping($other, 150000, 44000), 'Free shipping: Rp0.');
+
+            // The admin's details the buyer agreed to come first, discount taken off once.
+            $set = $other->activities()->create(['type' => AdminFacts::SET, 'body' => 'x', 'meta' => ['ongkir' => 44000, 'diskon' => 30000, 'total' => 164000,
+                'text' => "Ongkir Rp44.000, diskon ongkir Rp30.000\nTotal Rp164.000"]]);
+            $other->activities()->create(['type' => AdminFacts::AGREED, 'body' => AdminFacts::AGREED_LABEL, 'meta' => ['facts_id' => $set->id, 'ongkir' => 44000, 'diskon' => 30000, 'total' => 164000]]);
+            $this->assertSame(['value' => 14000, 'from' => 'cs'], LinkOrder::shipping($other, 164000, 44000));
+            $this->assertSame(['items' => [['product_id' => $this->bag->id, 'variant' => 'Hitam', 'quantity' => 1]], 'shipping_cost' => 14000, 'order_total' => 164000], LinkOrder::suggest($other->fresh()));
+        });
+
+        // Free shipping agreed by CS, and the lead's own shipping (Rp0 counts).
+        $free = $this->order('cod', '6281234567899', $noOrder);
+        $plain = $this->order('cod', '6281234567801', ['shipping_cost' => 0] + $noOrder);
+        $old = $this->order('cod', '6281234567802', $noOrder);
+        $this->inShop(function () use ($free, $plain, $old) {
+            $free->activities()->create(['type' => AdminFacts::AGREED, 'body' => AdminFacts::AGREED_LABEL, 'meta' => ['facts_id' => $free->activities()->create(['type' => AdminFacts::SET, 'body' => 'x',
+                'meta' => ['text' => "Ongkir Rp44.000, gratis ongkir\nTotal Rp150.000"]])->id, 'total' => 150000, 'ongkir' => 44000]]);
+            $this->assertSame(['value' => 0, 'from' => 'cs'], LinkOrder::shipping($free, null, 44000));
+
+            $this->assertSame(['value' => 0, 'from' => 'lead'], LinkOrder::shipping($plain, 200000, 44000));
+
+            // An old agreement with no message kept: a shipping next to a discount is not guessed.
+            $old->activities()->create(['type' => AdminFacts::AGREED, 'body' => AdminFacts::AGREED_LABEL, 'meta' => ['total' => 164000, 'ongkir' => 44000, 'diskon' => 30000]]);
+            $this->assertSame(['value' => 14000, 'from' => 'catalogue'], LinkOrder::shipping($old, null, 44000));
+            $this->assertSame(['value' => null, 'from' => null], LinkOrder::shipping($old, null, null));
+        });
     }
 
     /** A parcel linked before this change: "manual", no payment kept, so it says Transfer. */

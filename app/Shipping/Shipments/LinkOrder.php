@@ -23,19 +23,73 @@ final class LinkOrder
     }
 
     /**
-     * What the form starts with.
+     * What the form starts with. $rate is the provider's shipping price for the parcel (Everpro's shipment_price),
+     * when known: only a bound for the guess, never the shipping itself.
      *
      * @return array{items: list<array{product_id: ?int, variant: ?string, quantity: int}>, shipping_cost: ?int, order_total: ?int}
      */
-    public static function suggest(Lead $lead, ?array $everpro = null): array
+    public static function suggest(Lead $lead, ?array $everpro = null, ?int $rate = null): array
     {
         $agreed = AdminFacts::suggestion($lead) ?? [];
+        $total = $agreed['total'] ?? ($everpro['total'] ?? null);
 
         return [
             'items' => [['product_id' => $lead->property_id, 'variant' => $lead->variant, 'quantity' => max(1, (int) ($lead->quantity ?: 1))]],
-            'shipping_cost' => $agreed['ongkir'] ?? ($lead->shipping_cost !== null ? (int) $lead->shipping_cost : ($everpro['ongkir'] ?? null)),
-            'order_total' => $agreed['total'] ?? ($everpro['total'] ?? null),
+            'shipping_cost' => self::shipping($lead, $total, $rate)['value'],
+            'order_total' => $total,
         ];
+    }
+
+    /**
+     * The shipping the buyer paid, for the form (Prompt AC). The provider's price (Everpro's shipment_price) is its
+     * rate before the shipping discount, not what the buyer paid (Rp44.000 against Rp14.000 paid), so it is never
+     * the answer. In order: the shipping in the admin's details the buyer agreed to (discount taken off), the lead's
+     * shipping, the order's total minus the catalogue price of its product times the quantity when that comes to
+     * Rp0 or more and no more than the provider's price, else nothing (CS fills it in).
+     *
+     * @return array{value: ?int, from: ?string} from: cs, lead or catalogue
+     */
+    public static function shipping(Lead $lead, ?int $total = null, ?int $rate = null): array
+    {
+        $agreed = AdminFacts::suggestion($lead) ?? [];
+
+        if (isset($agreed['ongkir'])) {
+            return ['value' => (int) $agreed['ongkir'], 'from' => 'cs'];
+        }
+
+        if ($lead->shipping_cost !== null) {
+            return ['value' => (int) $lead->shipping_cost, 'from' => 'lead'];
+        }
+
+        $total ??= $agreed['total'] ?? null;
+        $catalogue = self::cataloguePrice($lead);
+
+        if ($total !== null && $rate !== null && $catalogue !== null) {
+            $left = $total - $catalogue;
+
+            if ($left >= 0 && $left <= $rate) {
+                return ['value' => $left, 'from' => 'catalogue'];
+            }
+        }
+
+        return ['value' => null, 'from' => null];
+    }
+
+    /** The lead's product at its catalogue price (the variant's own when the lead names one) times the quantity. */
+    public static function cataloguePrice(Lead $lead): ?int
+    {
+        $product = filled($lead->property_id) ? Property::query()->find($lead->property_id) : null;
+
+        if ($product === null) {
+            return null;
+        }
+
+        $variant = filled($lead->variant)
+            ? $product->variants()->get()->first(fn ($v) => mb_strtolower(trim((string) $v->name)) === mb_strtolower(trim((string) $lead->variant)))
+            : null;
+        $price = $variant !== null ? $variant->effectivePrice($product) : ($product->price_from !== null ? (int) $product->price_from : null);
+
+        return $price !== null && $price > 0 ? $price * max(1, (int) ($lead->quantity ?: 1)) : null;
     }
 
     /**

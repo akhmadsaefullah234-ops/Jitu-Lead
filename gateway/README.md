@@ -40,6 +40,53 @@ Gateway memakai Baileys 7 (mendukung alamat `@lid`). Yang perlu diketahui:
 
 Pasang versi baru: `git pull` lalu `sudo bash gateway/install.sh` (menjalankan `npm ci` dan restart layanan).
 
+## Log: tanpa data sesi, kunci, isi pesan, atau nomor lengkap
+
+Pustaka Signal di bawah Baileys (`libsignal`) mencetak objek sesi enkripsi ke `console` ("Closing session:
+SessionEntry { … rootKey: <Buffer …> }"), sehingga kunci ikut masuk journal. Sejak Prompt AC (`src/quiet.js`):
+
+- `console.*` yang dipanggil dari pustaka (berkas di `node_modules`) tidak lagi tercetak. Bila `LOG_LEVEL=debug`,
+  hanya teks pendeknya yang dicatat (`module: "library"`, mis. "Closing session:"), tanpa objek, dengan deret angka
+  panjang dipotong ke 4 digit terakhir dan deret base64/hex diganti `[…]`.
+- Logger yang diberikan ke Baileys hanya meneruskan teks pesan dan kolom pendek (angka, teks tersaring). Kolom yang
+  namanya berbau kunci, sesi, isi pesan, atau nama dibuang; buffer dan objek tidak pernah ikut.
+- Log gateway sendiri tetap: "sesi WhatsApp tersambung" (baru, sekali per nomor setiap tersambung), "koneksi WhatsApp
+  terputus", "perangkat tertaut dilepas dari HP…", "sesi WhatsApp tidak sehat, perlu scan ulang", "webhook gagal
+  terkirim"/"webhook ditolak CRM", dan kesalahan lain.
+- Data sesi di `data/` tidak disentuh: nomor tidak perlu scan QR ulang.
+
+### Memasang pembaruan ini
+
+```
+cd /var/www/jitu-lead && sudo -u www-data git pull   # atau cara biasa mengambil kode CRM
+sudo bash gateway/install.sh                         # salin src ke /opt/jitu-gateway, npm ci, restart jitu-gateway
+```
+
+`install.sh` hanya mengganti `/opt/jitu-gateway/src` dan paket; folder `data` (login WhatsApp), `/etc/jitu-gateway.env`
+dan API key tetap. Restart memutus nomor beberapa detik lalu menyambung lagi sendiri.
+
+### Memeriksa semua nomor tetap tersambung
+
+```
+# 1. Layanan jalan, jumlah sesi yang dimuat
+systemctl is-active jitu-gateway
+KEY=$(sudo grep '^GATEWAY_API_KEY=' /etc/jitu-gateway.env | cut -d= -f2-)
+curl -s -H "Authorization: Bearer $KEY" http://127.0.0.1:3100/health        # {"ok":true,"sessions":N}
+
+# 2. Status tiap nomor (harus "connected"; "qr_required" atau "needs_relink" berarti perlu scan ulang)
+for d in $(sudo ls /opt/jitu-gateway/data/sessions); do
+  printf '%s ' "$d"; curl -s -H "Authorization: Bearer $KEY" -H "X-Session-Id: $d" http://127.0.0.1:3100/session; echo
+done
+
+# 3. Journal sejak restart: tiap nomor mencatat "sesi WhatsApp tersambung" sekali, tanpa SessionEntry
+sudo journalctl -u jitu-gateway --since "10 min ago" | grep -c "sesi WhatsApp tersambung"
+sudo journalctl -u jitu-gateway --since "10 min ago" | grep -Ec "SessionEntry|Closing session|rootKey|privKey"   # harus 0
+```
+
+Di CRM, halaman Koneksi WhatsApp tiap agensi juga harus tetap "Terhubung". Journal lama yang sudah memuat data sesi
+tidak dihapus oleh pembaruan ini; pembersihannya (mis. `journalctl --rotate` lalu `--vacuum-time=`) diserahkan ke
+pemilik server.
+
 ## Label WhatsApp Business (uji coba)
 
 Untuk fitur CRM "Label WhatsApp Business (uji coba)" di Koneksi WhatsApp (lihat `docs/whatsapp-labels.md`).
