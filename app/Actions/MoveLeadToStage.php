@@ -2,6 +2,7 @@
 
 namespace App\Actions;
 
+use App\Automation\RetailStages;
 use App\Billing\PlanLimits;
 use App\Digital\DigitalAccesses;
 use App\Enums\StageRequirement;
@@ -11,6 +12,7 @@ use App\Models\LostReason;
 use App\Models\Stage;
 use App\Models\User;
 use App\Shipping\Shipments\AutoShipments;
+use App\Store\Stock;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -79,6 +81,15 @@ class MoveLeadToStage
         // A digital purchase moved to Refund: the buyer's access links stop working.
         try {
             app(DigitalAccesses::class)->stageEntered($moved);
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        // A shop order moved to Batal: its counted stock comes back, or waits for the parcel to return (App\Store\Stock).
+        try {
+            if ($moved->tenant?->industry()->key === 'retail' && (new RetailStages)->is($stage, RetailStages::CANCELLED)) {
+                app(Stock::class)->cancelled($moved, $actor);
+            }
         } catch (Throwable $e) {
             report($e);
         }

@@ -14,6 +14,8 @@ use App\Shipping\Shipping;
 use App\Shipping\ShippingItem;
 use App\Shipping\ShippingQuote;
 use App\Shipping\ShippingSettings;
+use App\Store\OutOfStock;
+use App\Store\Stock;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -30,6 +32,9 @@ class RecordOrder
     public const DRAFT = 'draft';
 
     public const PAYMENTS = ['transfer', 'cod'];
+
+    /** catat_pesanan result: a counted stock cannot cover the order (App\Store\Stock). */
+    public const OUT_OF_STOCK = 'stok_habis';
 
     public function __construct(private MoveLeadToStage $move, private StageAutomation $automation) {}
 
@@ -81,8 +86,27 @@ class RecordOrder
             return $refused;
         }
 
-        $stage = DB::transaction(function () use ($lead, $quote, $option, $fullAddress, $total, $actor, $by, $order, $payment, $isi) {
+        try {
+            $stage = $this->write($lead, $quote, $option, $fullAddress, $total, $actor, $by, $order, $payment, $isi);
+        } catch (OutOfStock $e) {
+            // Stock per variant (Prompt AA): nothing was written; the buyer is offered another variant or CS takes it.
+            return ['status' => self::OUT_OF_STOCK, 'pesan' => $e->getMessage().' Pesanan belum dicatat. Tawarkan varian lain atau jumlah yang tersedia; jangan menjanjikan stok.'];
+        }
+
+        return $this->after($lead, $quote, $option, $subtotal, $total, $payment, $actor, $stage);
+    }
+
+    /** @throws OutOfStock */
+    private function write(Lead $lead, ShippingQuote $quote, $option, string $fullAddress, ?int $total, User $actor, string $by, array $order, string $payment, array $isi): ?string
+    {
+        return DB::transaction(function () use ($lead, $quote, $option, $fullAddress, $total, $actor, $by, $order, $payment, $isi) {
             $first = $quote->items[0];
+
+            // The order's counted stock (App\Store\Stock), before anything is written. A store order took its stock
+            // at checkout already (toko = its id).
+            if (! isset($order['toko'])) {
+                app(Stock::class)->forLeadOrder($lead, $quote->items, $by === 'AI' ? null : $actor);
+            }
 
             $lead->paymentFromChat = true;
             $lead->fill(array_filter(['name' => filled($order['nama'] ?? null) ? trim($order['nama']) : null]) + [
@@ -116,12 +140,15 @@ class RecordOrder
                     .(ShippingSettings::of($lead->tenant)->provider() === ShippingSettings::EVERPRO || $quote->source === ShippingSettings::EVERPRO ? '. Ongkir dari '.$quote->sourceLabel() : ''),
                 'meta' => ['ongkir' => $option->price, 'ongkir_normal' => $option->discount() > 0 ? $option->normalPrice : null, 'promo_ongkir' => $option->promo, 'total' => $total,
                     'berat_kg' => $quote->billableKg, 'zona' => $quote->zone, 'pembayaran' => $payment, 'sumber_ongkir' => $quote->source, 'catatan_sumber_ongkir' => $quote->sourceNote,
-                    'isi' => $isi] + (($order['pesanan_baru'] ?? false) === true ? ['pesanan_baru' => true] : []),
+                    'isi' => $isi] + (($order['pesanan_baru'] ?? false) === true ? ['pesanan_baru' => true] : []) + (isset($order['toko']) ? ['toko' => $order['toko']] : []),
             ]);
 
             return $this->automation->applies() ? $this->automation->orderConfirmed($lead, $payment) : $this->moveToPayment($lead, $actor);
         });
+    }
 
+    private function after(Lead $lead, ShippingQuote $quote, $option, ?int $subtotal, ?int $total, string $payment, User $actor, ?string $stage): array
+    {
         $this->structure($lead);
 
         // Tenant yang mengisi rekening (Pengaturan > Pembayaran): instruksi bayar disusun dan dikirim sistem dari total ini.

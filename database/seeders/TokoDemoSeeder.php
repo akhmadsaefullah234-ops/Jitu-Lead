@@ -21,6 +21,8 @@ use App\Models\MediaAsset;
 use App\Models\MediaFolder;
 use App\Models\Property;
 use App\Models\Shipment;
+use App\Models\Store;
+use App\Models\StoreOrder;
 use App\Models\Tenant;
 use App\Models\TrackingSetting;
 use App\Models\WaChannel;
@@ -29,6 +31,7 @@ use App\Shipping\Carriers\ShipmentStatus;
 use App\Support\CurrentTenant;
 use Database\Seeders\Demo\DemoSeeder;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 /**
  * "Toko Demo" (retail, slug toko-demo): the shop the tutorial screenshots come from. Three bags, a short order
@@ -157,6 +160,31 @@ class TokoDemoSeeder extends DemoSeeder
         $this->chats($channel, $team, $leads, $raket);
         $this->parcels($leads);
         $this->media($raket);
+        $this->store($products, $leads['Dedi Contoh']);
+    }
+
+    /** Toko online (Prompt AA): the demo agency's store switched on, with variants, stock and one COD order waiting. */
+    private function store(array $products, Lead $buyer): void
+    {
+        [$raket, $ransel, $mini] = $products;
+        $store = Store::create(['settings' => ['brand' => 'Toko Demo', 'tagline' => 'Tas olahraga untuk latihan dan turnamen', 'color_primary' => '#7c3aed',
+            'announcement' => 'Gratis ongkir Pulau Jawa minggu ini', 'transfer' => true, 'cod' => true, 'cod_confirm' => true, 'low_stock' => 5]]);
+        $store->forceFill(['enabled' => true, 'subdomain' => 'toko-demo'])->save();
+
+        foreach ([$raket, $ransel, $mini] as $i => $product) {
+            $product->forceFill(['store_visible' => true, 'store_featured' => $i === 0, 'store_description' => 'Contoh deskripsi produk di toko online.'])->save();
+        }
+
+        foreach ([['Hitam', 12], ['Merah', 3], ['Biru', 0]] as $i => [$name, $stock]) {
+            $raket->variants()->create(['name' => $name, 'stock' => $stock, 'position' => $i + 1]);
+        }
+        $ransel->forceFill(['stock' => 20])->save();
+
+        StoreOrder::create([
+            'lead_id' => $buyer->getKey(), 'number' => 'TK-'.now()->format('dmy').'-DEMO', 'token' => Str::random(40), 'status' => StoreOrder::COD_CHECK,
+            'items' => [['product_id' => $raket->getKey(), 'variant_id' => null, 'name' => $raket->name, 'variant' => 'Merah', 'quantity' => 1, 'price' => (int) $raket->price_from]],
+            'subtotal' => (int) $raket->price_from, 'shipping_cost' => 12000, 'total' => (int) $raket->price_from + 12000, 'payment_type' => 'cod', 'courier' => 'JNE REG',
+        ]);
     }
 
     /** Shop folders instead of the agency defaults (Foto rumah, Denah), with one product picture drawn here. */
