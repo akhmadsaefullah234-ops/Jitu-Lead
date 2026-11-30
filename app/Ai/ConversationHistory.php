@@ -4,7 +4,6 @@ namespace App\Ai;
 
 use App\Actions\GenerateAiReply;
 use App\Models\WaConversation;
-use App\Models\WaMessage;
 use App\WhatsApp\MessageContent;
 
 /**
@@ -13,26 +12,11 @@ use App\WhatsApp\MessageContent;
  * without a trace: it is counted, so GenerateAiReply can have it summarised (ConversationMemory) first.
  *
  * The client's words are untrusted: they only ever appear as user turns, never in the system prompt.
- *
- * What the business sent is marked by who sent it (Prompt AD): [AI] the AI's own replies, [Admin] what a person
- * wrote by hand in the Inbox or on the phone, [Otomatis] the system's automatic messages. The marks are only for the
- * model (MARKS_NOTE) and are taken out of an answer before it is sent (unmark).
  */
 final class ConversationHistory
 {
     /** Message types that are never part of what the AI reads. */
     public const SKIPPED = ['template', 'reaction', 'unsupported'];
-
-    public const AI = 'AI';
-
-    public const ADMIN = 'Admin';
-
-    public const AUTOMATIC = 'Otomatis';
-
-    /** How the model reads the marks. */
-    public const MARKS_NOTE = 'PENANDA PENGIRIM di riwayat chat: setiap pesan dari pihak kami diawali [AI] (balasan AI sebelumnya), [Admin] (ditulis manual oleh admin/CS lewat Inbox atau HP), '
-        .'atau [Otomatis] (pesan otomatis sistem). Pesan tanpa penanda dari pembeli. Baca seluruh riwayat dan jawab sesuai keadaan terakhir; bila pesan [Admin] berbeda dengan balasan [AI] sebelumnya, '
-        .'pesan [Admin] yang terbaru yang berlaku. Penanda hanya untukmu: JANGAN menulis penanda apa pun di balasanmu.';
 
     /**
      * @param  list<array{role: 'user'|'assistant', content: string}>  $turns
@@ -44,25 +28,6 @@ final class ConversationHistory
     public static function tokens(string $text): int
     {
         return (int) ceil(mb_strlen($text) / 3);
-    }
-
-    /**
-     * Who sent a message of ours: the AI, a person (Inbox origin agent, the phone, or an Inbox message from before
-     * origins were kept), or the system.
-     */
-    public static function sender(WaMessage $message): string
-    {
-        return match (true) {
-            $message->origin === GenerateAiReply::AI_ORIGIN => self::AI,
-            $message->origin === 'agent', (bool) $message->from_phone, $message->origin === null => self::ADMIN,
-            default => self::AUTOMATIC,
-        };
-    }
-
-    /** An answer without the marks the model may have copied from the history ("[AI] Baik kak" → "Baik kak"). */
-    public static function unmark(string $answer): string
-    {
-        return trim((string) preg_replace('/(^|\n)[ \t]*\[(?:AI|Admin|Otomatis|Klien|Agen)\][ \t]*:?[ \t]*/iu', '$1', $answer));
     }
 
     /**
@@ -93,10 +58,6 @@ final class ConversationHistory
             }
 
             $content = mb_substr($content, 0, $chars);
-
-            if ($m->direction === 'out') {
-                $content = '['.self::sender($m).'] '.$content;
-            }
 
             if ($m->direction === 'out' && filled($m->reactions['in'] ?? null)) {
                 $content .= ' (pelanggan memberi reaksi '.$m->reactions['in'].')';

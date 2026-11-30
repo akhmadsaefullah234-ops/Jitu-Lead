@@ -2,20 +2,17 @@
 
 namespace App\Filament\Support;
 
-use App\Ai\AdminFacts;
 use App\Automation\RetailStages;
 use App\Enums\Role;
 use App\Leads\AddressCheck;
 use App\Leads\ChatShippingDetails;
 use App\Models\Lead;
-use App\Models\Property;
 use App\Models\Shipment;
 use App\Shipping\Carriers\CarrierException;
 use App\Shipping\Carriers\CarrierLocation;
 use App\Shipping\Carriers\Carriers;
 use App\Shipping\Shipments\AutoShipments;
 use App\Shipping\Shipments\LabelSheet;
-use App\Shipping\Shipments\LinkOrder;
 use App\Shipping\Shipments\LinkPayment;
 use App\Shipping\Shipments\ParcelFollowUps;
 use App\Shipping\Shipments\ProviderLocations;
@@ -28,7 +25,6 @@ use Filament\Actions\BulkAction;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Radio;
-use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -528,17 +524,14 @@ class ShipmentActions
             ->modalSubmitActionLabel('Hubungkan')
             ->fillForm(function () use ($lead) {
                 $start = LinkPayment::suggest($lead(), null);
-                // The total CS wrote and the buyer agreed to (App\Ai\AdminFacts), when the lead has none.
-                $agreed = AdminFacts::suggestion($lead())['total'] ?? null;
-                $order = LinkOrder::needed($lead()) ? LinkOrder::suggest($lead()) + ['shipping_from' => LinkOrder::shipping($lead())['from']] : [];
 
                 return ['payment' => match ($start['cod']) {
                     true => 'cod', false => 'transfer', default => null,
-                }, 'cod_amount' => $start['total'] ?? $agreed, 'courier' => $start['courier'], 'notify' => false, 'close_delivered' => true] + $order;
+                }, 'cod_amount' => $start['total'], 'courier' => $start['courier'], 'notify' => false, 'close_delivered' => true];
             })
             ->schema([
                 TextInput::make('awb')->label('Nomor resi')->required()->maxLength(40)->live(onBlur: true)
-                    ->afterStateUpdated(function (?string $state, Set $set, Get $get) use ($lead) {
+                    ->afterStateUpdated(function (?string $state, Set $set) {
                         // The provider's order with this number, when it has one: its way of paying, total and courier win.
                         [$remote, $why] = filled($state) && Shipments::awbProblem(Shipments::normalizeAwb($state)) === null ? app(Shipments::class)->linkedOrder($state) : [null, null];
                         $found = LinkPayment::fromRemote($remote);
@@ -549,21 +542,6 @@ class ShipmentActions
                             $set('payment', $found['cod'] ? 'cod' : 'transfer');
                             $set('cod_amount', $found['total']);
                             $found['courier'] !== null ? $set('courier', $found['courier']) : null;
-                        }
-
-                        // The order details the form asks for start from Everpro's order when still empty.
-                        if ($found !== null && $get('order_total') === null && $found['total'] !== null) {
-                            $set('order_total', $found['total']);
-                        }
-
-                        // Everpro's shipment price is its rate before the shipping discount, not what the buyer paid
-                        // (Prompt AC): it only bounds the guess and is shown under the field.
-                        $set('provider_rate', $remote?->shipmentPrice);
-
-                        if ($get('shipping_cost') === null && ($l = $lead()) !== null && LinkOrder::needed($l)) {
-                            $guess = LinkOrder::shipping($l, is_numeric($get('order_total')) ? (int) $get('order_total') : null, $remote?->shipmentPrice);
-                            $set('shipping_cost', $guess['value']);
-                            $set('shipping_from', $guess['from']);
                         }
                     })
                     ->rule(fn () => function (string $attribute, $value, Closure $fail) use ($lead) {
@@ -577,8 +555,6 @@ class ShipmentActions
                     }),
                 Hidden::make('everpro'),
                 Hidden::make('everpro_note'),
-                Hidden::make('provider_rate'),
-                Hidden::make('shipping_from'),
                 TextInput::make('courier')->label('Kurir')->required()->maxLength(60)->live(onBlur: true)
                     ->datalist(['JNE', 'J&T', 'SiCepat', 'AnterAja', 'Ninja', 'ID Express', 'SAP', 'Lion Parcel', 'POS', 'Shopee Express'])
                     ->validationMessages(['required' => 'Pilih atau ketik kurirnya. Kurir tidak diisi otomatis.'])
@@ -595,33 +571,6 @@ class ShipmentActions
                     ->visible(fn (Get $get) => $get('payment') === 'cod')->required(fn (Get $get) => $get('payment') === 'cod')
                     ->validationMessages(['required' => 'Isi total yang ditagih kurir (lebih dari Rp0).', 'min' => 'Total COD harus lebih dari Rp0.'])
                     ->helperText('Uang yang ditagih kurir ke pembeli.'),
-                Section::make('Rincian pesanan')->compact()->columnSpanFull()
-                    ->description('Lead ini belum punya pesanan tercatat (produk, ongkir, total). Disimpan ke lead sebelum resi dihubungkan, supaya nilai Purchase ke iklan benar (total dikurangi ongkir).')
-                    ->visible(fn () => LinkOrder::needed($lead()))
-                    ->schema([
-                        Repeater::make('items')->label('Produk')->addActionLabel('Tambah produk')->minItems(1)->defaultItems(1)->columns(3)->schema([
-                            Select::make('product_id')->label('Produk')->required()->searchable()->columnSpan(3)
-                                ->options(fn () => Property::query()->orderBy('name')->limit(500)->pluck('name', 'id')),
-                            TextInput::make('variant')->label('Varian')->maxLength(120)->columnSpan(2),
-                            TextInput::make('quantity')->label('Jumlah')->numeric()->integer()->minValue(1)->default(1)->required(),
-                        ]),
-                        TextInput::make('shipping_cost')->label('Ongkir')->prefix('Rp')->numeric()->integer()->minValue(0)->required()
-                            ->validationMessages(['required' => 'Isi ongkir yang dibayar pembeli (0 bila gratis).'])
-                            ->afterStateUpdated(fn (Set $set) => $set('shipping_from', null))->live(onBlur: true)
-                            ->helperText(fn (Get $get) => self::linkShippingHelp($get('shipping_cost'), $get('shipping_from'), is_numeric($get('provider_rate')) ? (int) $get('provider_rate') : null, $everpro($get)['order'] ?? null)),
-                        TextInput::make('order_total')->label('Total pesanan')->prefix('Rp')->numeric()->integer()->minValue(1)->required()->live(onBlur: true)
-                            ->validationMessages(['required' => 'Isi total yang dibayar pembeli.'])
-                            ->afterStateUpdated(function ($state, Get $get, Set $set) use ($lead) {
-                                // Shipping still empty: the total may now give it (total minus the catalogue price).
-                                if ($get('shipping_cost') === null && is_numeric($state) && ($l = $lead()) !== null) {
-                                    $guess = LinkOrder::shipping($l, (int) $state, is_numeric($get('provider_rate')) ? (int) $get('provider_rate') : null);
-                                    $set('shipping_cost', $guess['value']);
-                                    $set('shipping_from', $guess['from']);
-                                }
-                            })
-                            ->rule(fn (Get $get) => fn (string $attribute, $value, Closure $fail) => (int) $value < (int) $get('shipping_cost') ? $fail('Total tidak boleh lebih kecil dari ongkir.') : null)
-                            ->helperText(fn () => ($t = AdminFacts::suggestion($lead())['total'] ?? null) !== null ? 'Terisi dari rincian admin yang disetujui pembeli. Periksa dulu.' : 'Termasuk ongkir, setelah diskon.'),
-                    ]),
                 Text::make(fn (Get $get) => ($w = $warnings($get)) === [] ? null
                     : new HtmlString(implode('', array_map(fn ($line) => '<div style="color:var(--warning-700)">⚠ '.e($line).'</div>', $w))))->columnSpanFull(),
                 Checkbox::make('checked')->label('Saya sudah memeriksa perbedaan di atas')
@@ -634,20 +583,11 @@ class ShipmentActions
             ])
             ->action(function (array $data) use ($lead) {
                 $cod = $data['payment'] === 'cod';
-                $record = $lead();
-                $before = null;
 
                 try {
-                    // The order first, so the Purchase that linking may send carries its value (one Purchase still).
-                    if (LinkOrder::needed($record) && isset($data['order_total'])) {
-                        $before = LinkOrder::save($record, (array) ($data['items'] ?? []), (int) $data['shipping_cost'], (int) $data['order_total'], auth()->user());
-                    }
-
-                    [, $said] = app(Shipments::class)->link($record, $data['awb'], $data['courier'], auth()->user(), (bool) $data['notify'], (bool) $data['close_delivered'],
+                    [, $said] = app(Shipments::class)->link($lead(), $data['awb'], $data['courier'], auth()->user(), (bool) $data['notify'], (bool) $data['close_delivered'],
                         $cod, $cod ? (int) $data['cod_amount'] : null);
-                } catch (CarrierException|\InvalidArgumentException $e) {
-                    // Nothing linked: the lead's order is put back as it was.
-                    $before !== null ? LinkOrder::restore($record, $before) : null;
+                } catch (CarrierException $e) {
                     Notification::make()->title('Resi belum terhubung')->body($e->getMessage())->danger()->send();
 
                     return;
@@ -1089,26 +1029,5 @@ class ShipmentActions
                     ->body($lines === [] ? null : new HtmlString(implode('<br>', $lines)))
                     ->{$merged === 0 ? 'warning' : ($skipped === 0 ? 'success' : 'warning')}()->persistent()->send();
             });
-    }
-
-    /**
-     * The line under "Ongkir" in "Hubungkan resi" (Prompt AC): where the shipping came from, and the provider's rate
-     * only as a remark, since it is the price before the shipping discount, not what the buyer paid.
-     */
-    public static function linkShippingHelp(mixed $value, ?string $from, ?int $rate, ?string $order): string
-    {
-        $rp = fn (int $v) => 'Rp'.number_format($v, 0, ',', '.');
-        $lines = [is_numeric($value) ? match ($from) {
-            'cs' => 'Terisi dari rincian admin yang disetujui pembeli (setelah diskon ongkir). Periksa dulu.',
-            'lead' => 'Terisi dari ongkir lead. Periksa dulu.',
-            'catalogue' => 'Perkiraan: total pesanan dikurangi harga katalog produk. Periksa dulu.',
-            default => 'Ongkir yang dibayar pembeli, setelah diskon (0 bila gratis).',
-        } : 'Isi ongkir yang dibayar pembeli, setelah diskon (0 bila gratis).'];
-
-        if ($rate !== null) {
-            $lines[] = 'Tarif penyedia'.($order !== null ? ' (order Everpro '.$order.')' : '').': '.$rp($rate).', sebelum diskon. Bukan ongkir yang dibayar pembeli.';
-        }
-
-        return implode(' ', $lines);
     }
 }
