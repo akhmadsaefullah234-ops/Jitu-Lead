@@ -36,6 +36,7 @@ Gateway memakai Baileys 7 (mendukung alamat `@lid`). Yang perlu diketahui:
 - Setiap pesan pribadi yang tidak diteruskan tercatat di log dengan alasannya (`journalctl -u jitu-gateway | grep "tidak diteruskan"`). Hanya 4 digit terakhir nomor yang dicatat.
 - Chat yang dimulai dari iklan Click-to-WhatsApp membawa `referral` (`source_id` = ID iklan, `headline`, `body`, `source_url`, `ctwa_clid`, `thumbnail_url`) dari `contextInfo.externalAdReply` pesan pertama, dengan bentuk yang sama seperti Cloud API. CRM memakainya untuk mencatat iklan dan menentukan produk lead.
 - Balasan yang diketik di aplikasi WhatsApp di HP (nomor yang di-scan) diteruskan ke CRM dengan `from_me: true` dan tampil di Inbox sebagai pesan keluar "dari WhatsApp HP". Pesan yang dikirim gateway atas perintah CRM tidak diteruskan ulang, dan CRM juga mengabaikan id pesan yang sudah tersimpan. Pesan dari HP yang terkirim saat gateway mati tidak disusulkan.
+- **Versi WhatsApp Web** diambil berurutan: dari web.whatsapp.com (`fetchLatestWaWebVersion`, hanya bila terbaca), lalu daftar Baileys (`fetchLatestBaileysVersion`), lalu versi bawaan Baileys. Tiap pengambilan dibatasi 8 detik. Bila WhatsApp menolak koneksi dengan **405** (versi ditolak), sumber itu dilewati selama 1 jam dan koneksi dicoba lagi dengan sumber berikutnya. Penolakan berulang dicatat sekali (warn, `journalctl -u jitu-gateway | grep 405`), status sesi menjadi `rejected` (bukan `qr_required`/`needs_relink`, login tetap utuh), dan CRM menampilkan "Gateway ditolak WhatsApp, pengelola sedang menangani" serta memberi tahu pemilik platform.
 - Berkas login ditulis atomik (berkas sementara lalu rename), dan `creds.json` punya cadangan `creds.json.bak`.
 
 Pasang versi baru: `git pull` lalu `sudo bash gateway/install.sh` (menjalankan `npm ci` dan restart layanan).
@@ -73,7 +74,7 @@ systemctl is-active jitu-gateway
 KEY=$(sudo grep '^GATEWAY_API_KEY=' /etc/jitu-gateway.env | cut -d= -f2-)
 curl -s -H "Authorization: Bearer $KEY" http://127.0.0.1:3100/health        # {"ok":true,"sessions":N}
 
-# 2. Status tiap nomor (harus "connected"; "qr_required" atau "needs_relink" berarti perlu scan ulang)
+# 2. Status tiap nomor (harus "connected"; "qr_required" atau "needs_relink" berarti perlu scan ulang; "rejected" berarti WhatsApp menolak versi gateway, tidak perlu scan)
 for d in $(sudo ls /opt/jitu-gateway/data/sessions); do
   printf '%s ' "$d"; curl -s -H "Authorization: Bearer $KEY" -H "X-Session-Id: $d" http://127.0.0.1:3100/session; echo
 done

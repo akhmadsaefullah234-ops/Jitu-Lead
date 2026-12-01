@@ -14,6 +14,8 @@ const MAX_CHAT_LABELS = 5000; // chats whose labels are remembered, to skip putt
 const masked = (phone) => '…' + String(phone).replace(/\D/g, '').slice(-4);
 const V7 = 'baileys7'; // written once a login has connected under the current library
 const LOGGED_OUT = 'perangkat tertaut dilepas dari HP';
+// WhatsApp refused the gateway itself (405), not the number's login: shown instead of "scan ulang" (Prompt AH).
+const REJECTED = 'gateway ditolak WhatsApp, pengelola sedang menangani';
 const MEDIA_ID = /^[A-Za-z0-9_-]{4,128}$/;
 const MEDIA_TTL_MS = 24 * 60 * 60 * 1000; // a file waiting for the CRM is kept this long
 
@@ -155,7 +157,8 @@ class SessionManager {
     session.meta = meta;
     session.labels ??= this.readLabels(id);
     session.chatLabels ??= new Map();
-    session.status = session.status === 'connected' ? 'connected' : 'qr_required';
+    // While WhatsApp keeps refusing the gateway the number stays 'rejected' (never 'qr_required'): its login is intact.
+    session.status = ['connected', 'rejected'].includes(session.status) ? session.status : 'qr_required';
     this.sessions.set(id, session);
 
     session.conn = this.connector({
@@ -170,6 +173,8 @@ class SessionManager {
           session.status = 'connected';
           session.qr = null;
           session.retries = 0;
+          session.rejects = 0;
+          session.rejectedTold = false;
           // Operational line (Prompt AC): after a restart every number should log this once.
           this.log?.info({ id }, 'sesi WhatsApp tersambung');
           try {
@@ -180,13 +185,14 @@ class SessionManager {
           this.emit(session, { event: 'session', status: 'connected' });
           this.scheduleLabelResync(session);
         },
-        onClose: ({ loggedOut, needsRelink }) => {
+        onClose: ({ loggedOut, needsRelink, rejected }) => {
           // A logout asked by the CRM, or a session already replaced, is not news.
           if (this.sessions.get(id) !== session || session.loggingOut) return;
           clearTimeout(session.resyncTimer);
           // A linked login removed on the phone needs a new scan; one that never finished pairing just starts over.
           if (loggedOut && fs.existsSync(path.join(this.dir(id), V7))) return this.needsRelink(session, LOGGED_OUT);
           if (loggedOut) return this.forget(session);
+          if (rejected) return this.rejected(session);
           return needsRelink ? this.needsRelink(session, 'WhatsApp menolak login yang tersimpan') : this.closed(session);
         },
         onDecryptOk: () => {
@@ -244,13 +250,34 @@ class SessionManager {
     this.emit(session, { event: 'session', status: 'disconnected' });
   }
 
+  /**
+   * WhatsApp refused the connection (405): the gateway's version, not the number's login. The login is kept and the
+   * connection retried (with another version source, see whatsapp.js). Refused again: the CRM is told once, with a
+   * reason that asks nothing of the agency, so it can tell the platform's managers.
+   */
+  rejected(session) {
+    if (session.status === 'needs_relink') return;
+
+    session.rejects = (session.rejects ?? 0) + 1;
+    session.status = 'rejected';
+    if (session.rejects >= (this.config.rejectedAfter ?? 2) && !session.rejectedTold) {
+      session.rejectedTold = true;
+      this.emit(session, { event: 'session', status: 'rejected', reason: REJECTED });
+    }
+    this.retry(session);
+  }
+
   /** A dropped connection (not a logout). */
   closed(session) {
     if (session.status === 'needs_relink') return;
 
+    session.status = 'qr_required';
+    this.retry(session);
+  }
+
+  retry(session) {
     session.conn = null;
     session.qr = null;
-    session.status = 'qr_required';
     // A dropped connection is retried with a growing pause; the saved login is reused, so no new QR is needed.
     const delay = Math.min(this.retryDelayMs * 2 ** session.retries++, 60000);
     session.timer = setTimeout(() => this.sessions.has(session.id) && !session.conn && this.open(session.id, session.meta), delay);
@@ -263,6 +290,7 @@ class SessionManager {
     if (!s) return { status: 'disconnected' };
     if (s.status === 'connected') return { status: 'connected' };
     if (s.status === 'needs_relink') return { status: 'needs_relink', qr: null, expires_in: 0 };
+    if (s.status === 'rejected') return { status: 'rejected', qr: null, expires_in: 0, reason: REJECTED };
 
     return { status: 'qr_required', qr: s.qr, expires_in: s.qr ? Math.max(1, 20 - Math.floor((Date.now() - s.qrAt) / 1000)) : 0 };
   }
@@ -271,6 +299,7 @@ class SessionManager {
     const s = this.get(id);
 
     if (s?.status === 'needs_relink') throw new SessionError('Sesi WhatsApp perlu scan ulang.', 503);
+    if (s?.status === 'rejected') throw new SessionError('Gateway ditolak WhatsApp, pengelola sedang menangani.', 503);
     if (!s || s.status !== 'connected' || !s.conn) throw new SessionError('Sesi WhatsApp belum terhubung.', 503);
     if (typeof to !== 'string' || !E164.test(to)) throw new SessionError('Nomor tujuan tidak valid.');
     if (typeof text !== 'string' || text.trim() === '' || text.length > 4096) throw new SessionError('Isi pesan kosong atau terlalu panjang.');
@@ -297,6 +326,7 @@ class SessionManager {
     const s = this.get(id);
 
     if (s?.status === 'needs_relink') throw new SessionError('Sesi WhatsApp perlu scan ulang.', 503);
+    if (s?.status === 'rejected') throw new SessionError('Gateway ditolak WhatsApp, pengelola sedang menangani.', 503);
     if (!s || s.status !== 'connected' || !s.conn) throw new SessionError('Sesi WhatsApp belum terhubung.', 503);
     if (typeof to !== 'string' || !E164.test(to)) throw new SessionError('Nomor tujuan tidak valid.');
     if (typeof media.data !== 'string' || typeof media.mime_type !== 'string' || !/^[\w.+-]+\/[\w.+-]+$/.test(media.mime_type)) throw new SessionError('Data file tidak valid.');
@@ -362,6 +392,7 @@ class SessionManager {
     const s = this.get(id);
 
     if (s?.status === 'needs_relink') throw new SessionError('Sesi WhatsApp perlu scan ulang.', 503);
+    if (s?.status === 'rejected') throw new SessionError('Gateway ditolak WhatsApp, pengelola sedang menangani.', 503);
     if (!s || s.status !== 'connected' || !s.conn) throw new SessionError('Sesi WhatsApp belum terhubung.', 503);
     if (typeof s.conn.resyncLabels !== 'function') throw new SessionError('resync_failed', 502, 'resync_failed');
 
@@ -415,6 +446,7 @@ class SessionManager {
     const s = this.get(id);
 
     if (s?.status === 'needs_relink') throw new SessionError('Sesi WhatsApp perlu scan ulang.', 503);
+    if (s?.status === 'rejected') throw new SessionError('Gateway ditolak WhatsApp, pengelola sedang menangani.', 503);
     if (!s || s.status !== 'connected' || !s.conn) throw new SessionError('Sesi WhatsApp belum terhubung.', 503);
     if (typeof phone !== 'string' || !E164.test(phone)) throw new SessionError('Nomor tujuan tidak valid.');
     if (typeof label !== 'string' || label.trim() === '' || label.length > 60) throw new SessionError('Nama label tidak valid.');

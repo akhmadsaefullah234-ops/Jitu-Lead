@@ -20,7 +20,11 @@ Catatan: {{ $channel->last_error }}
 
 **Selama terputus, pesan pelanggan ke nomor ini tidak masuk ke CRM dan balasan dari CRM tidak terkirim.**
 
+@if ($channel->last_error === \App\WhatsApp\GatewayRejectedAlert::TEXT)
+Tidak perlu scan QR ulang: login nomor ini masih utuh. WhatsApp sedang menolak gateway JITU LEAD dan pengelola platform sedang menanganinya. Nomor tersambung lagi dengan sendirinya, dan kami akan mengabari saat itu.
+@else
 Cara memeriksa: pastikan HP dengan nomor ini menyala dan tersambung ke internet, lalu buka Pengaturan & Alat > Koneksi WhatsApp dan tekan **Tes koneksi**. Bila diminta, tekan **Scan QR** dan pindai dari WhatsApp di HP (Perangkat tertaut). Kami akan mengabari lagi saat nomor ini tersambung.
+@endif
 @endif
 
 <x-mail::button :url="$url">
