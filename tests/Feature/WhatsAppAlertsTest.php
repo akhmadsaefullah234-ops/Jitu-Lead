@@ -4,14 +4,18 @@ namespace Tests\Feature;
 
 use App\Enums\WaChannelStatus;
 use App\Enums\WaChannelType;
+use App\Filament\Resources\WaChannels\WaChannelResource;
 use App\Mail\WhatsAppConnectionAlert;
+use App\Mail\WhatsAppGatewayRejected;
 use App\Mail\WhatsAppNeedsRelink;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Models\WaChannel;
 use App\Support\CurrentTenant;
+use App\WhatsApp\GatewayRejectedAlert;
 use App\WhatsApp\GatewayUrlGuard;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
@@ -40,7 +44,10 @@ class WhatsAppAlertsTest extends TestCase
         $this->tenant = $this->makeTenant('griya-alert');
         $this->admin = $this->adminOf($this->tenant);
         GatewayUrlGuard::resolveUsing(fn (string $host) => $host === 'gw.example.com' ? ['93.184.216.34'] : []);
-        Http::fake(['gw.example.com/session' => fn () => Http::response(['status' => $this->gatewayStatus])]);
+        Http::fake([
+            'gw.example.com/session/qr' => fn () => Http::response(['status' => $this->gatewayStatus, 'qr' => null]),
+            'gw.example.com/session' => fn () => Http::response(['status' => $this->gatewayStatus]),
+        ]);
         $this->gw = app(CurrentTenant::class)->run($this->tenant, fn () => WaChannel::create([
             'type' => WaChannelType::Gateway, 'name' => 'Admin Toko', 'phone' => '+6281100000002', 'status' => WaChannelStatus::Connected, 'position' => 1,
             'credentials' => ['base_url' => 'https://gw.example.com', 'api_key' => 'k', 'signing_secret' => 'gwsecret'],
@@ -175,5 +182,37 @@ class WhatsAppAlertsTest extends TestCase
         $this->webhook(['event' => 'session', 'status' => 'needs_relink']);
 
         Mail::assertSent(WhatsAppNeedsRelink::class, fn ($m) => str_contains($m->render(), 'Login WhatsApp-nya rusak') && ! str_contains($m->render(), 'Penyebab'));
+    }
+
+    /** Prompt AH: WhatsApp refusing the gateway (405) is not a broken login, so nobody is asked to scan again. */
+    public function test_a_gateway_rejected_by_whatsapp_never_asks_for_a_scan_and_tells_the_platform_owner_once(): void
+    {
+        config(['jitu.support_email' => 'owner@jitu.test']);
+        Cache::flush();
+
+        $this->webhook(['event' => 'session', 'status' => 'rejected', 'reason' => 'gateway ditolak WhatsApp, pengelola sedang menangani']);
+        $this->webhook(['event' => 'session', 'status' => 'rejected', 'reason' => 'gateway ditolak WhatsApp, pengelola sedang menangani']);
+
+        $this->assertSame(WaChannelStatus::Disconnected, $this->channel()->status);
+        $this->assertSame(GatewayRejectedAlert::TEXT, $this->channel()->last_error);
+        $this->assertStringNotContainsString('scan', $this->channel()->last_error);
+        Mail::assertNotSent(WhatsAppNeedsRelink::class);
+        Mail::assertSent(WhatsAppGatewayRejected::class, 1);
+        Mail::assertSent(WhatsAppGatewayRejected::class, fn ($m) => $m->hasTo('owner@jitu.test') && str_contains($m->render(), 'Admin Toko') && str_contains($m->render(), '405'));
+        Mail::assertNotSent(WhatsAppGatewayRejected::class, fn ($m) => $m->hasTo($this->admin->email));
+
+        // The gateway keeps saying "rejected": the watcher keeps the same text, and the QR dialog shows it instead of a QR.
+        $this->gatewayStatus = 'rejected';
+        $this->travel(6)->minutes();
+        $this->watch();
+        $this->assertSame(GatewayRejectedAlert::TEXT, $this->channel()->last_error);
+        Mail::assertSent(WhatsAppConnectionAlert::class, fn ($m) => ! $m->up && str_contains($m->render(), 'pengelola sedang menangani') && str_contains($m->render(), 'Tidak perlu scan QR ulang') && ! str_contains($m->render(), 'tekan <strong>Scan QR</strong>'));
+        $this->assertSame(['status' => 'error', 'qr' => null, 'error' => GatewayRejectedAlert::TEXT], WaChannelResource::pairing($this->channel()));
+
+        // Every number of the gateway is refused at once: the owner is told once an hour, not once per number.
+        $this->assertFalse(GatewayRejectedAlert::tell($this->channel()));
+        $this->travel(61)->minutes();
+        $this->assertTrue(GatewayRejectedAlert::tell($this->channel()));
+        Mail::assertSent(WhatsAppGatewayRejected::class, 2);
     }
 }

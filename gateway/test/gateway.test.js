@@ -261,7 +261,7 @@ async function fakeConnector(extra = {}) {
   const logs = [];
   const mk = (level) => (obj, text) => logs.push({ level, ...obj, text });
   const log = { debug: mk('debug'), info: mk('info'), warn: mk('warn'), error: mk('error'), child: () => log };
-  const lib = { ...real, default: (cfg) => { sock.cfg = cfg; return sock; }, fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 1] }) };
+  const lib = { ...real, default: (cfg) => { sock.cfg = cfg; return sock; }, fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 1] }), fetchLatestWaWebVersion: async () => null };
   const events = { messages: [], dec: [], closes: [], fails: 0, oks: 0, labels: [], links: [] };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gw-auth-'));
   const conn = connector({ log, decryptWaitMs: 40, lookupRetryMs: 5, loadLib: async () => lib, ...extra })({
@@ -830,7 +830,7 @@ test('connector: dengan keepMedia, file besar dikirim sebagai fetch: true tanpa 
   const { EventEmitter } = require('node:events');
   const real = await import('@whiskeysockets/baileys');
   const sock = { ev: new EventEmitter(), signalRepository: { lidMapping: { getPNForLID: async () => null } }, end() {} };
-  const lib = { ...real, default: () => sock, fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 1] }) };
+  const lib = { ...real, default: () => sock, fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 1] }), fetchLatestWaWebVersion: async () => null };
   const log = { debug() {}, info() {}, warn() {}, error() {}, child: () => log };
   const got = [];
   const kept = [];
@@ -917,4 +917,121 @@ test('log: logger Baileys hanya membawa teks pendek, tanpa kunci, isi pesan, ata
   assert.match(out, /Bad MAC/);
   assert.doesNotMatch(out, /6281234567890|alamat rumah|rootKey|sessionEntry|trace tidak|info tidak/);
   assert.ok(!out.includes(key.toString('base64')));
+});
+
+// Prompt AH (1-12-2026): WhatsApp menolak (405) versi dari daftar Baileys; versi dari web.whatsapp.com diterima.
+test('versi WhatsApp Web: web.whatsapp.com dulu, lalu daftar Baileys, lalu bawaan; ada batas waktu; sumber yang ditolak dilewati', async () => {
+  const { chooseVersion } = require('../src/whatsapp');
+  const WEB = [2, 3000, 1056633114];
+  const LIST = [2, 3000, 1043857760];
+  const lib = (web, list) => ({ fetchLatestWaWebVersion: web, fetchLatestBaileysVersion: list });
+  const ok = (version, isLatest = true) => async () => ({ version, isLatest });
+  const asked = [];
+  const spy = (name, fn) => async (opts) => (asked.push([name, typeof opts?.signal]), fn());
+
+  assert.deepEqual(await chooseVersion(lib(spy('web', ok(WEB)), spy('list', ok(LIST)))), { version: WEB, source: 'wa_web' });
+  assert.deepEqual(asked, [['web', 'object']], 'daftar Baileys tidak diminta bila versi web ada; permintaan membawa signal batas waktu');
+
+  // Halaman web tidak terbaca (Baileys menjawab versi bawaannya dengan isLatest false), gagal, atau tidak ada: daftar Baileys.
+  assert.deepEqual(await chooseVersion(lib(ok([2, 3000, 1], false), ok(LIST))), { version: LIST, source: 'baileys' });
+  assert.deepEqual(await chooseVersion(lib(async () => { throw new Error('jaringan'); }, ok(LIST))), { version: LIST, source: 'baileys' });
+  assert.deepEqual(await chooseVersion(lib(undefined, ok(LIST))), { version: LIST, source: 'baileys' });
+
+  // Sumber yang menggantung diputus oleh batas waktu.
+  const started = Date.now();
+  const hang = () => new Promise(() => {});
+  assert.deepEqual(await chooseVersion(lib(hang, ok(LIST)), { timeoutMs: 30 }), { version: LIST, source: 'baileys' });
+  assert.deepEqual(await chooseVersion(lib(hang, hang), { timeoutMs: 30 }), { version: undefined, source: 'bawaan' });
+  assert.ok(Date.now() - started < 1000);
+  assert.deepEqual(await chooseVersion(lib(ok(WEB), async () => ({ version: LIST, isLatest: false, error: new Error('x') }))), { version: WEB, source: 'wa_web' });
+  assert.deepEqual(await chooseVersion(lib(ok(null), async () => ({ version: [1, 2, 3], isLatest: false, error: new Error('x') }))), { version: undefined, source: 'bawaan' });
+
+  // Sumber yang baru saja ditolak WhatsApp dilewati; bila semua ditolak, urutan dicoba lagi dari awal.
+  assert.deepEqual(await chooseVersion(lib(ok(WEB), ok(LIST)), { skip: (s) => s === 'wa_web' }), { version: LIST, source: 'baileys' });
+  assert.deepEqual(await chooseVersion(lib(ok(WEB), ok(LIST)), { skip: (s) => s !== 'bawaan' }), { version: undefined, source: 'bawaan' });
+  assert.deepEqual(await chooseVersion(lib(ok(WEB), ok(LIST)), { skip: () => true }), { version: WEB, source: 'wa_web' });
+});
+
+test('connector: ditolak 405 bukan perlu scan ulang; berulang = satu peringatan jelas lalu sumber versi berikutnya; pulih direset', async () => {
+  const { EventEmitter } = require('node:events');
+  const real = await import('@whiskeysockets/baileys');
+  const WEB = [2, 3000, 1056633114];
+  const LIST = [2, 3000, 1043857760];
+  const socks = [];
+  const lib = { ...real, default: (cfg) => { const s = { cfg, ev: new EventEmitter(), end() {} }; socks.push(s); return s; }, fetchLatestWaWebVersion: async () => ({ version: WEB, isLatest: true }), fetchLatestBaileysVersion: async () => ({ version: LIST, isLatest: true }) };
+  const logs = [];
+  const mk = (level) => (obj, text) => logs.push({ level, ...obj, text });
+  const log = { debug: mk('debug'), info: mk('info'), warn: mk('warn'), error: mk('error'), child: () => log };
+  let clock = 0;
+  const make = connector({ log, loadLib: async () => lib, now: () => clock, rejectedForMs: 1000 });
+  const closes = [];
+  const open = async () => {
+    make({ authDir: fs.mkdtempSync(path.join(os.tmpdir(), 'gw-auth-')), handlers: { onQr() {}, onOpen: () => closes.push('open'), onClose: (c) => closes.push(c), onMessage() {}, onStatus() {} } });
+    await new Promise((r) => setTimeout(r, 50));
+    return socks.at(-1);
+  };
+  const reject = (s) => s.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: Object.assign(new Error('Connection Failure'), { output: { statusCode: 405 } }) } });
+
+  const first = await open();
+  assert.deepEqual(first.cfg.version, WEB, 'versi dari web.whatsapp.com dipakai lebih dulu');
+  reject(first);
+  assert.deepEqual(closes.at(-1), { loggedOut: false, needsRelink: false, rejected: true });
+  assert.equal(logs.filter((l) => l.level === 'warn').length, 0, 'satu penolakan belum diperingatkan');
+
+  const second = await open();
+  assert.deepEqual(second.cfg.version, LIST, 'sumber yang ditolak dilewati');
+  reject(second);
+  const warns = logs.filter((l) => l.level === 'warn');
+  assert.equal(warns.length, 1);
+  assert.match(warns[0].text, /menolak gateway \(405\) berulang.*tidak perlu scan ulang/);
+  assert.equal(warns[0].source, 'baileys');
+  assert.equal(warns[0].version, '2.3000.1043857760');
+
+  const third = await open();
+  assert.equal(third.cfg.version, undefined, 'lalu versi bawaan Baileys');
+  reject(third);
+  assert.equal(logs.filter((l) => l.level === 'warn').length, 1, 'tetap satu peringatan per kejadian');
+
+  // Masa lewati habis: web.whatsapp.com dicoba lagi; tersambung = pulih (dicatat sekali) dan hitungan direset.
+  clock = 5000;
+  const fourth = await open();
+  assert.deepEqual(fourth.cfg.version, WEB);
+  fourth.ev.emit('connection.update', { connection: 'open' });
+  assert.equal(closes.at(-1), 'open');
+  assert.match(logs.at(-1).text, /menerima lagi/);
+  assert.doesNotMatch(JSON.stringify(logs), /6281|creds|noiseKey/);
+});
+
+test('sesi ditolak WhatsApp (405): login tetap, status rejected bukan qr_required, CRM diberi tahu sekali saat berulang, tersambung lagi normal', async () => {
+  const g = await boot();
+  await g.call('POST', '/session/start', HOOK);
+  g.sockets[0].handlers.onOpen();
+  const auth = path.join(g.dataDir, 'sessions', SID, 'auth');
+
+  g.sockets[0].handlers.onClose({ loggedOut: false, rejected: true });
+  assert.equal((await g.call('GET', '/session')).body.status, 'rejected');
+  assert.equal(g.posted.filter((p) => p.event === 'session' && p.status !== 'connected').length, 0, 'satu penolakan belum dilaporkan');
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(g.sockets.length, 2, 'dicoba lagi dengan login yang tersimpan');
+  assert.equal((await g.call('GET', '/session')).body.status, 'rejected', 'selama mencoba lagi tidak berubah jadi qr_required');
+
+  g.sockets[1].handlers.onClose({ loggedOut: false, rejected: true });
+  assert.deepEqual(g.posted.at(-1), { event: 'session', status: 'rejected', reason: 'gateway ditolak WhatsApp, pengelola sedang menangani' });
+  assert.deepEqual((await g.call('GET', '/session/qr')).body, { status: 'rejected', qr: null, expires_in: 0, reason: 'gateway ditolak WhatsApp, pengelola sedang menangani' });
+  const send = await g.call('POST', '/messages', { to: '+6281234567890', type: 'text', text: 'Halo' });
+  assert.equal(send.status, 503);
+  assert.match(send.body.error, /ditolak WhatsApp/);
+  assert.equal(fs.existsSync(auth), true, 'login tidak dihapus');
+  assert.equal(fs.existsSync(path.join(g.dataDir, 'sessions', SID, 'needs_relink')), false, 'tidak ditandai perlu scan ulang');
+
+  await new Promise((r) => setTimeout(r, 40));
+  g.sockets.at(-1).handlers.onClose({ loggedOut: false, rejected: true });
+  assert.equal(g.posted.filter((p) => p.status === 'rejected').length, 1, 'sekali per kejadian');
+  assert.equal(g.posted.some((p) => p.status === 'needs_relink'), false);
+
+  await new Promise((r) => setTimeout(r, 60));
+  g.sockets.at(-1).handlers.onOpen();
+  assert.equal((await g.call('GET', '/session')).body.status, 'connected');
+  assert.deepEqual(g.posted.at(-1), { event: 'session', status: 'connected' });
+  g.close();
 });

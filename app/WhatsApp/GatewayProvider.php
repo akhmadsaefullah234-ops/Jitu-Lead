@@ -59,6 +59,8 @@ class GatewayProvider implements WhatsAppProvider
         return match ($response->json('status')) {
             'connected' => null,
             'qr_required' => 'Sesi gateway terputus dan perlu scan QR ulang.',
+            // WhatsApp refuses the gateway itself; the login is intact, so no scan is asked for.
+            'rejected' => GatewayRejectedAlert::TEXT,
             default => 'Sesi gateway belum terhubung.',
         };
     }
@@ -117,7 +119,7 @@ class GatewayProvider implements WhatsAppProvider
                 break;
 
             case 'session':
-                $session = in_array($request->input('status'), ['connected', 'disconnected', 'qr_required', 'needs_relink'], true) ? $request->input('status') : null;
+                $session = in_array($request->input('status'), ['connected', 'disconnected', 'qr_required', 'needs_relink', 'rejected'], true) ? $request->input('status') : null;
                 // Why the login needs a new scan, e.g. "perangkat tertaut dilepas dari HP".
                 $reason = is_string($request->input('reason')) && $request->input('reason') !== '' ? mb_substr(strip_tags($request->input('reason')), 0, 200) : null;
                 break;
@@ -206,6 +208,10 @@ class GatewayProvider implements WhatsAppProvider
         }
 
         $status = (string) $response->json('status');
+
+        if ($status === 'rejected') {
+            return ['status' => 'error', 'qr' => null, 'error' => GatewayRejectedAlert::TEXT];
+        }
 
         return [
             'status' => $status === 'connected' ? 'connected' : 'qr_required',

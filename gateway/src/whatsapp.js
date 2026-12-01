@@ -261,10 +261,73 @@ function mediaInfoOf(message, type) {
   };
 }
 
+/*
+ * The WhatsApp Web version the gateway announces when it connects, from these sources in order (Prompt AH, 1-12-2026:
+ * WhatsApp rejected with 405 the version Baileys' own list gave, while the one web.whatsapp.com serves was accepted):
+ *   wa_web   the version web.whatsapp.com serves now (used only when Baileys could read it: isLatest)
+ *   baileys  the version Baileys' published list names
+ *   bawaan   none given: the version built into the installed Baileys
+ * Each lookup is cut off after VERSION_TIMEOUT_MS so a slow site never holds up connecting.
+ */
+const VERSION_SOURCES = ['wa_web', 'baileys', 'bawaan'];
+const VERSION_TIMEOUT_MS = 8000;
+// WhatsApp closes the connection with 405 when it refuses the gateway itself (an outdated or unknown version).
+// The saved login is untouched by this, so it is never a reason to scan again.
+const REJECTED = 405;
+const REJECTED_FOR_MS = 60 * 60 * 1000; // a source whose version WhatsApp refused is skipped this long
+const REJECTED_REPEAT = 2; // refusals in a row (across all numbers) before the one clear warning
+
+function withTimeout(promise, ms) {
+  let timer;
+  const limit = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('batas waktu')), ms);
+  });
+
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
+const isVersion = (v) => Array.isArray(v) && v.length === 3 && v.every((n) => Number.isInteger(n) && n >= 0);
+
+/** One source's version, or null when it has none (missing, failed, timed out, or not current). */
+async function versionFrom(baileys, source, timeoutMs = VERSION_TIMEOUT_MS) {
+  const fetcher = { wa_web: baileys.fetchLatestWaWebVersion, baileys: baileys.fetchLatestBaileysVersion }[source];
+  if (typeof fetcher !== 'function') return null;
+
+  const signal = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined;
+  const found = await withTimeout(Promise.resolve().then(() => fetcher(signal ? { signal } : {})), timeoutMs).catch(() => null);
+  if (!found || found.error || !isVersion(found.version)) return null;
+  // Baileys answers a page it could not read with its built-in version and isLatest false: that is not web.whatsapp.com's.
+  if (source === 'wa_web' && !found.isLatest) return null;
+
+  return found.version;
+}
+
+/**
+ * The version to connect with: the first source, in VERSION_SOURCES order, that has one and is not skipped (`skip`:
+ * a source WhatsApp refused lately). When every source is skipped, they are all tried again in order.
+ */
+async function chooseVersion(baileys, { timeoutMs = VERSION_TIMEOUT_MS, skip = () => false } = {}) {
+  const usable = VERSION_SOURCES.filter((s) => !skip(s));
+
+  for (const source of usable.length > 0 ? usable : VERSION_SOURCES) {
+    if (source === 'bawaan') return { version: undefined, source };
+    const version = await versionFrom(baileys, source, timeoutMs);
+    if (version) return { version, source };
+  }
+
+  return { version: undefined, source: 'bawaan' };
+}
+
 // App state collections asked for again on a label resync (labels live in "regular"; all are asked so none is half done).
 const APP_STATE = ['regular', 'regular_low', 'regular_high', 'critical_block', 'critical_unblock_low'];
 
-function connector({ log, decryptWaitMs = 45000, lookupRetryMs = 3000, loadLib = loadBaileys, download = null, maxImageBytes = MAX_IMAGE_BYTES, maxBytes = {}, inlineMaxBytes = INLINE_MAX_BYTES, flushWaitMs = 500 }) {
+function connector({ log, decryptWaitMs = 45000, lookupRetryMs = 3000, loadLib = loadBaileys, download = null, maxImageBytes = MAX_IMAGE_BYTES, maxBytes = {}, inlineMaxBytes = INLINE_MAX_BYTES, flushWaitMs = 500, versionTimeoutMs = VERSION_TIMEOUT_MS, rejectedForMs = REJECTED_FOR_MS, now = Date.now }) {
+  // Shared by every number: WhatsApp refuses a version for all of them at once.
+  const rejectedAt = new Map(); // version source -> when WhatsApp last refused a connection that used it
+  let rejectStreak = 0;
+  let warned = false;
+  const skip = (source) => now() - (rejectedAt.get(source) ?? -Infinity) < rejectedForMs;
+
   return ({ authDir, handlers }) => {
     let sock;
     let fetchMedia = null;
@@ -389,10 +452,13 @@ function connector({ log, decryptWaitMs = 45000, lookupRetryMs = 3000, loadLib =
     (async () => {
       const baileys = await loadLib();
       const makeWASocket = baileys.default;
-      const { DisconnectReason, fetchLatestBaileysVersion, Browsers, makeCacheableSignalKeyStore } = baileys;
+      const { DisconnectReason, Browsers, makeCacheableSignalKeyStore } = baileys;
 
       const { state, saveCreds } = await useAtomicAuthState(authDir, baileys);
-      const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+      const chosen = await chooseVersion(baileys, { timeoutMs: versionTimeoutMs, skip });
+      const { version } = chosen;
+      const versionText = version ? version.join('.') : 'bawaan Baileys';
+      log.debug({ source: chosen.source, version: versionText }, 'versi WhatsApp Web dipilih');
       // Baileys' own lines keep only their text and short plain fields (no keys, message content or full numbers).
       const baileysLog = libraryLogger(log, 'warn');
       fetchMedia = download ?? ((m) => baileys.downloadMediaMessage(m, 'buffer', {}, { logger: baileysLog, reuploadRequest: sock.updateMediaMessage }));
@@ -412,11 +478,32 @@ function connector({ log, decryptWaitMs = 45000, lookupRetryMs = 3000, loadLib =
       sock.ev.on('creds.update', () => saveCreds().catch((err) => log.error({ err: err.message }, 'gagal menyimpan login WhatsApp')));
       sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
         if (qr) handlers.onQr(qr);
-        if (connection === 'open') handlers.onOpen();
+        if (connection === 'open') {
+          rejectedAt.delete(chosen.source);
+          if (warned) log.warn({ source: chosen.source, version: versionText }, 'WhatsApp menerima lagi versi gateway, koneksi pulih');
+          rejectStreak = 0;
+          warned = false;
+          handlers.onOpen();
+        }
         if (connection === 'close' && !closed) {
           closed = true;
           clearPending();
           const code = lastDisconnect?.error?.output?.statusCode;
+          if (code === REJECTED) {
+            rejectedAt.set(chosen.source, now());
+            const next = VERSION_SOURCES.find((s) => !skip(s)) ?? VERSION_SOURCES[0];
+            if (++rejectStreak >= REJECTED_REPEAT && !warned) {
+              warned = true;
+              log.warn(
+                { code, source: chosen.source, version: versionText, next },
+                'WhatsApp menolak gateway (405) berulang: versi WhatsApp Web ditolak, mencoba sumber versi lain. Login nomor tetap utuh, tidak perlu scan ulang',
+              );
+            } else {
+              log.info({ code, source: chosen.source, version: versionText, next }, 'koneksi ditolak WhatsApp (405), dicoba lagi dengan sumber versi lain');
+            }
+            handlers.onClose({ loggedOut: false, needsRelink: false, rejected: true });
+            return;
+          }
           // The linked device was removed on the phone (Linked devices > log out): a stream error with
           // <conflict type="device_removed"/>, usually with code 401 (loggedOut), sometimes without a code (then 440).
           const data = lastDisconnect?.error?.data;
@@ -512,4 +599,4 @@ function connector({ log, decryptWaitMs = 45000, lookupRetryMs = 3000, loadLib =
   };
 }
 
-module.exports = { connector, toInbound, classify, adReferralOf, typeOf, detailsOf, phonesOf, MEDIA, INLINE_MAX_BYTES };
+module.exports = { connector, chooseVersion, versionFrom, VERSION_SOURCES, toInbound, classify, adReferralOf, typeOf, detailsOf, phonesOf, MEDIA, INLINE_MAX_BYTES };

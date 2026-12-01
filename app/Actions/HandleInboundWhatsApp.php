@@ -26,6 +26,7 @@ use App\Store\CodConfirmation;
 use App\Support\CurrentTenant;
 use App\Tracking\PipelineConversions;
 use App\WhatsApp\ChannelAlerts;
+use App\WhatsApp\GatewayRejectedAlert;
 use App\WhatsApp\InboundMessage;
 use App\WhatsApp\MediaStore;
 use App\WhatsApp\MessageContent;
@@ -353,6 +354,14 @@ class HandleInboundWhatsApp
             if (! $alreadyFlagged) {
                 app(ChannelAlerts::class)->relink($channel, $reason);
             }
+
+            return;
+        }
+
+        if ($state === 'rejected') {
+            // WhatsApp refuses the gateway (405), not this login: never "scan ulang"; the platform owner handles it.
+            $channel->markDisconnected(GatewayRejectedAlert::TEXT);
+            GatewayRejectedAlert::tell($channel);
 
             return;
         }

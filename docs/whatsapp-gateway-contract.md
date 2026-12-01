@@ -119,7 +119,9 @@ Reaksi tidak menjadi pesan baru: CRM menempelkannya ke pesan yang direaksi (emoj
 ### Status sesi
 
 ```json
-{ "event": "session", "status": "connected|disconnected|qr_required|needs_relink", "reason": "opsional" }
+{ "event": "session", "status": "connected|disconnected|qr_required|needs_relink|rejected", "reason": "opsional" }
 ```
 
 `needs_relink`: login WhatsApp tersimpan rusak (kunci enkripsi tidak cocok lagi, pesan berturut-turut tidak bisa dibuka, atau WhatsApp menolak sesi). Gateway berhenti memakai login itu dan mengingatnya sampai restart. Pesan pelanggan tidak masuk selama status ini. Agensi harus scan QR ulang: `POST /session/start` membuang login lama dan memulai QR baru. CRM menandai nomor "Perlu scan ulang" dan mengirim email ke admin agensi (sekali per kejadian). `GET /session` dan `GET /session/qr` membalas `{"status": "needs_relink"}`; `POST /messages` membalas 503.
+
+`rejected`: WhatsApp menolak gateway itu sendiri (kode 405, misalnya versi WhatsApp Web yang tidak diterima lagi), bukan login nomornya. Login tetap utuh dan gateway terus mencoba lagi dengan sumber versi lain; event dikirim sekali per kejadian setelah penolakan kedua berturut-turut, dengan `reason: "gateway ditolak WhatsApp, pengelola sedang menangani"`. CRM menampilkan "Gateway ditolak WhatsApp, pengelola sedang menangani." (bukan "scan QR ulang") dan memberi tahu pemilik platform (SUPPORT_EMAIL dan push super admin, paling sering sekali per jam). `GET /session` membalas `{"status": "rejected"}`, `GET /session/qr` membalas `{"status": "rejected", "qr": null, "reason": "..."}`, dan `POST /messages` membalas 503. Begitu tersambung lagi gateway mengirim `connected`.
