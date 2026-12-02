@@ -96,12 +96,17 @@ final class AdminAmounts
         return ['message' => $admin, 'amounts' => self::amountsOf($conversation, $admin, $start), 'start' => $start];
     }
 
-    /** "iya sudah sesuai", "Iyah kak", "ok": a plain yes, read like the COD check's OK with "iyah"/"yoi" as "iya". */
+    /**
+     * "iya sudah sesuai", "Iyah kak", "ok", "yang lainnya sudah sesuai", "lainnya sudah benar", "betul": a plain yes,
+     * read like the COD check's OK with "iyah"/"yoi" as "iya" and "(yang) lainnya/semuanya/datanya" as filler (Prompt
+     * AO, lead #1283). A reply that also changes something ("dusun dihilangkan saja, yang lainnya sudah sesuai") is no yes.
+     */
     public static function agrees(string $text): bool
     {
         $text = (string) preg_replace(['/\biy+a+h+\b/iu', '/\biy+a+\b/iu', '/\byo+i+\b/iu'], 'iya', trim($text));
+        $text = (string) preg_replace('/\b(?:yang|yg|lain|lainnya|lainya|sisanya|semua|semuanya|smua|data|datanya|rincian|rinciannya|detail|detailnya|itu|sdh)\b/iu', ' ', $text);
 
-        return CodCheck::agrees($text);
+        return trim((string) preg_replace('/[\p{P}\s]+/u', '', $text)) !== '' && CodCheck::agrees(trim($text));
     }
 
     /**

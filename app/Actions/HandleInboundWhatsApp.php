@@ -3,6 +3,7 @@
 namespace App\Actions;
 
 use App\Ai\AiSettings;
+use App\Ai\PaymentProofReply;
 use App\Ai\ReplyTiming;
 use App\Automation\DigitalStageAutomation;
 use App\Automation\PropertyStageAutomation;
@@ -310,6 +311,9 @@ class HandleInboundWhatsApp
     {
         if (self::aiAnswers($channel, $message) && ! self::awaitsFile($message)) {
             // A voice note still being downloaded is answered once its file is in (FetchWhatsAppMedia).
+            ReplyTiming::queue($this->current->get(), $channel, $message);
+        } elseif ($channel->ai_mode !== null && $channel->ai_mode !== AiMode::Off && $message->direction === 'in' && PaymentProofReply::flagged($message)) {
+            // A transfer proof Otomatisasi tahap flagged gets the system's fixed reply (App\Ai\PaymentProofReply), not the model's.
             ReplyTiming::queue($this->current->get(), $channel, $message);
         }
     }

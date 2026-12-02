@@ -424,7 +424,7 @@ class AdminAmountsTest extends TestCase
 
         // The model never tells the buyer the order is processed when nothing was recorded.
         $this->ai = [$this->text('Siap kak, pesanannya kami proses ya.')];
-        $other = $this->says('oke kak sudah sesuai semua, ditunggu ya paketnya');
+        $other = $this->says('oke kak, ditunggu kabarnya ya');
         $this->assertSame(AiDraft::HANDOFF, $this->draftFor($other)->status);
         $this->assertSame([], $this->orders($lead));
     }
@@ -570,6 +570,30 @@ class AdminAmountsTest extends TestCase
         CarbonImmutable::setTestNow(now()->addMinutes(10));
         $this->says('Ongkir ke alamat saya berapa kak? COD');
         $this->assertSame(1, $this->checkReplies(), 'Everpro cannot price it: "sedang dicek" as before #154.');
+    }
+
+    /** Prompt AO, lead #1283: "yang lainnya sudah sesuai" is a yes to the admin's details; a change in the same reply is not. */
+    public function test_1283_other_words_for_yes_record_the_order_and_a_change_goes_to_cs(): void
+    {
+        foreach (['yang lainnya sudah sesuai', 'Yang lainnya sudah sesuai kak', 'sudah sesuai', 'lainnya sudah benar', 'betul', 'benar kak', 'semuanya sudah benar 🙏', 'iya sudah betul semua'] as $yes) {
+            $this->assertTrue(AdminAmounts::agrees($yes), $yes);
+        }
+
+        foreach (['dusun dihilangkan saja, yang lainnya sudah sesuai', 'yang lainnya', 'alamatnya salah, yang lainnya sudah benar', 'yang lainnya sudah sesuai, tapi warnanya merah'] as $no) {
+            $this->assertFalse(AdminAmounts::agrees($no), $no);
+        }
+
+        $lead = $this->buyer();
+        $this->csWrites($lead, self::DETAILS);
+
+        CarbonImmutable::setTestNow(now()->addMinutes(10));
+        $before = count($this->sent());
+        $this->says('yang lainnya sudah sesuai');
+
+        $this->assertCount(1, array_slice($this->sent(), $before));
+        $this->assertStringContainsString('Rp 213.000', last($this->sent()));
+        $this->assertCount(1, $this->orders($lead));
+        $this->assertSame(213000, (int) $this->in(fn () => $lead->fresh())->deal_value);
     }
 
     public function test_reading_the_admins_amounts(): void

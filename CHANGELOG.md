@@ -4,6 +4,25 @@
 
 ### JITU LEAD
 
+* Bukti transfer pembeli toko dibalas dengan benar (Prompt AO bagian 2, 2-12-2026, lead #1280 dan #1291): gambar atau PDF
+  dari pembeli transfer yang belum lunas ditandai "Bukti transfer masuk, perlu dicek" juga di tahap Order masuk bila
+  instruksi bayar sudah terkirim atau admin sudah menulis rincian (ongkir/total); COD dan yang sudah lunas tidak.
+  Balasannya teks tetap dari sistem (`PaymentProofReply`), sekali per bukti, bukan model: "Terima kasih kak, bukti
+  transfernya sudah kami terima. Admin kami mengecek dulu, setelah itu pesanan langsung dikemas 🙏"; bisa diubah di
+  Arahan AI > Bukti transfer dari pembeli (teks yang menyebut lunas, diterima, atau nominal diganti bawaan). Gambar dan
+  teks dalam 60 detik dibalas sekali. Saat agen sedang membalas tidak ada balasan sistem; tanda dan notifikasi tetap.
+  Pengaman "AI hampir menyatakan pembayaran diterima" memakai balasan bukti bila ada bukti yang belum dibalas, dan tidak
+  lagi menanyakan COD atau transfer bila cara bayar sudah diketahui. "Pembayaran diterima" tetap hanya oleh admin.
+  Belum di-deploy.
+* Alamat Kota Bogor tidak lagi menahan rincian pesanan (Prompt AO bagian 1, 2-12-2026, lead #1283 dan #1290): dengan
+  "Hanya pakai tarif Everpro", alamat lead yang lokasi Everpro-nya belum pasti tetap dihargai Rp0 bila promo produk
+  gratis ongkir ke provinsinya (Jawa & Bali), sehingga AI mengirim rincian tanpa "ongkir sedang dicek"; potongan yang
+  tidak gratis penuh tetap seperti sebelumnya. Lokasi Everpro dipilih otomatis bila kode pos dan kecamatan formulir
+  cocok dengan tepat satu kandidat ("Dipilih otomatis: kode pos"); kecamatan yang tidak cocok dengan kode posnya
+  ditandai untuk CS (catatan dan notifikasi "Alamat perlu dicek CS"), tidak diubah diam-diam. "Yang lainnya sudah
+  sesuai", "lainnya sudah benar", "betul", "benar" dikenali sebagai persetujuan atas rincian admin; balasan yang memuat
+  perubahan tetap ke CS. Belum di-deploy.
+
 * Pesanan dengan rincian manual admin tetap diproses AI sampai closing dan resi (Prompt AF, 30-11-2026, susulan #157,
   lead #1251): saat angka admin berlaku (`AdminAmounts`) dan pembeli menyetujui (ya biasa, atau hanya memilih COD/transfer),
   pesanan dicatat otomatis lewat alur catat pesanan yang ada dengan ongkir dan total dari admin (tidak dihitung ulang,
