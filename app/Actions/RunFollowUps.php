@@ -12,6 +12,7 @@ use App\FollowUps\AskProduct;
 use App\FollowUps\GeneralFollowUps;
 use App\FollowUps\PropertyFollowUps;
 use App\FollowUps\SurveyReminder;
+use App\Mail\AgencyMailer;
 use App\Mail\DigitalPaymentReminder;
 use App\Models\FollowUpLog;
 use App\Models\FollowUpRule;
@@ -28,7 +29,6 @@ use App\WhatsApp\WhatsAppException;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Mail;
 use Throwable;
 
 /**
@@ -269,8 +269,8 @@ class RunFollowUps
     private function mailReminder(Tenant $tenant, Lead $lead, string $text): bool
     {
         try {
-            Mail::to($lead->email)->send(new DigitalPaymentReminder($tenant, $lead, $text,
-                $lead->payment_due_at !== null ? PaymentInstructions::when($lead->payment_due_at, $tenant) : null));
+            AgencyMailer::send($lead->email, new DigitalPaymentReminder($tenant, $lead, $text,
+                $lead->payment_due_at !== null ? PaymentInstructions::when($lead->payment_due_at, $tenant) : null), $lead);
         } catch (Throwable $e) {
             report($e);
 

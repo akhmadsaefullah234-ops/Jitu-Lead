@@ -115,4 +115,10 @@ return [
         'name' => env('MAIL_FROM_NAME', env('APP_NAME', 'Laravel')),
     ],
 
+    /*
+    | Email pengirim per agensi (Prompt AJ): an agency's own sender lives on {subdomain}.MAIL_AGENCY_DOMAIN, or on a
+    | domain the platform owner marks verified. Set on /admin > Agensi > Email pengirim; see docs/agency-sender.md.
+    */
+    'agency_domain' => env('MAIL_AGENCY_DOMAIN', 'jitulead.com'),
+
 ];
