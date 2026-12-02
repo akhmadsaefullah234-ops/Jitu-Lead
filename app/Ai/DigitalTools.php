@@ -2,6 +2,7 @@
 
 namespace App\Ai;
 
+use App\Actions\RecordPurchase;
 use App\Digital\DigitalAccesses;
 use App\Models\DigitalAccess;
 use App\Models\Lead;
@@ -39,6 +40,10 @@ class DigitalTools
     public const SYSTEM_SENDS_LINK_NOTE = 'Pembelian dicatat. Tautan bayar QRIS atau virtual account DIKIRIM OTOMATIS oleh sistem di pesan berikutnya. '
         .'Konfirmasi singkat bahwa pembelian dicatat dan sebut total dari hasil ini, lalu katakan tautan bayar dikirim di pesan berikut. '
         .'Jangan menulis tautan, nomor rekening, atau nomor virtual account sendiri. Jangan menyatakan pembayaran diterima atau akses aktif.';
+
+    public const ALREADY_SENT_NOTE = 'Pembelian ini sudah tercatat dan instruksi bayar transfer SUDAH DIKIRIM sistem sebelumnya (WhatsApp dan/atau email); tidak dikirim ulang. '
+        .'Katakan singkat bahwa instruksi pembayaran sudah dikirim, minta pembeli melihat pesan atau email itu dan mengirim foto bukti transfer di chat ini. '
+        .'Jangan menulis nomor rekening, nama bank, atau kode unik sendiri. Jangan menyatakan pembayaran diterima atau akses aktif.';
 
     /** @var list<array{type: string, input: array, result: array}> */
     private array $actions = [];
@@ -121,8 +126,8 @@ class DigitalTools
             'status' => $draft ? 'draft_tercatat' : 'tercatat',
             'pesan' => $draft
                 ? 'Rangkum pembeliannya (produk, jumlah, total) lalu minta pembeli memastikan. Jangan menanyakan alamat atau kurir.'
-                : (DigitalCheckout::applies($this->tenant) ? self::SYSTEM_SENDS_LINK_NOTE : (PaymentInstructions::applies($this->tenant) ? self::SYSTEM_SENDS_NOTE
-                    : 'Pembelian dicatat. Minta pembeli membayar sebesar total dengan cara bayar yang tertulis di pengetahuan. Jangan menyatakan pembayaran diterima atau akses aktif.')),
+                : (RecordPurchase::instructionSent($this->lead, $priced['total']) ? self::ALREADY_SENT_NOTE : (DigitalCheckout::applies($this->tenant) ? self::SYSTEM_SENDS_LINK_NOTE : (PaymentInstructions::applies($this->tenant) ? self::SYSTEM_SENDS_NOTE
+                    : 'Pembelian dicatat. Minta pembeli membayar sebesar total dengan cara bayar yang tertulis di pengetahuan. Jangan menyatakan pembayaran diterima atau akses aktif.'))),
             'produk' => collect($priced['lines'])->map(fn ($l) => $l['name'].($l['quantity'] > 1 ? ' x'.$l['quantity'] : ''))->implode(', '),
             'total' => $priced['total'],
             'total_teks' => $priced['total'] !== null ? ShippingQuote::rupiah($priced['total']) : null,

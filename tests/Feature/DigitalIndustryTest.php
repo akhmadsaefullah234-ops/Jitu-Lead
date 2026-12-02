@@ -167,7 +167,9 @@ class DigitalIndustryTest extends TestCase
 
         $this->assertEqualsCanonicalizing(['Harga mahal', 'Ragu fungsi atau manfaat', 'Tidak ada respons', 'Pembayaran gagal', 'Tidak cocok perangkat', 'Minta refund'],
             $this->in(fn () => LostReason::query()->pluck('label')->all()));
-        $this->assertSame(3, $this->in(fn () => FollowUpRule::query()->where('active', false)->count()), 'follow-ups start switched off');
+        // Only the payment reminder starts on (Prompt AI); "Sapaan H+1" and onboarding wait for the agency.
+        $this->assertSame(['Pengingat bayar H+1'], $this->in(fn () => FollowUpRule::query()->where('active', true)->pluck('name')->all()));
+        $this->assertSame(2, $this->in(fn () => FollowUpRule::query()->where('active', false)->count()), 'the other follow-ups start switched off');
         $this->assertSame(DigitalStageAutomationSettings::defaults(), $this->digital->fresh()->stage_automation['digital']);
         $this->assertStringContainsString('refund', $this->digital->fresh()->ai_handoff_keywords);
         $this->assertStringNotContainsString('PropertyPlaybook', (string) $this->digital->fresh()->ai_instructions);

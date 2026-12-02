@@ -115,3 +115,30 @@ shop form). It shows **Tautan akses produk** instead.
 4. `php artisan optimize`, then restart the queue workers.
 
 No maintenance mode is needed. No existing tenant changes until an agency chooses "Produk digital" and switches on Pembayaran otomatis. In the iPaymu dashboard, the notification URL shown on the settings page is only a fallback, because every invoice sends its own `notifyUrl`.
+
+## Manual transfer from the form (Prompt AI, December 2026)
+
+For a digital agency **without** Pembayaran otomatis, a form made from the template **Pembelian produk digital**
+(`lead_forms.template = pembelian_digital`, email required on new forms) is the buyer's confirmed purchase:
+
+1. `SubmitLeadForm` calls `App\Digital\FormPurchase`. It checks the product (from the form's Produk answer), its catalogue
+   price, its access file or link, and an active account in `payment_accounts`. If one is missing, nothing goes to the
+   buyer: the lead gets a `purchase_needs_admin` activity with the reason and the owner and admins get a push.
+2. Otherwise `RecordPurchase` (by "formulir", status konfirmasi) records the items and total, moves the lead to Menunggu
+   pembayaran, and `PaymentInstructions::send(..., email: true)` sends the instructions on WhatsApp and by email
+   (`App\Mail\DigitalPaymentInstructions`, agency name as sender, Reply-To = Profil agensi email). A digital agency
+   whose instruction template is still the shop default gets `PaymentInstructions::DIGITAL_TEMPLATE` (product, proof by
+   replying on WhatsApp, access after the check). When WhatsApp cannot send, the email still goes and the activity
+   says why ("WhatsApp tidak tersedia: ..."). Account numbers are only in the message and the email.
+3. The same buyer sending the form again while the purchase waits for payment gets nothing new; the AI confirming the
+   same purchase in chat (same total, instructions already sent) gets `DigitalTools::ALREADY_SENT_NOTE` and no second
+   instruction (`RecordPurchase::instructionSent`). A buyer in Tidak jadi bayar starts over from Lead baru.
+4. **Pembayaran diterima** has no fields when the product has a file or link: it issues the buyer's access and sends it
+   by email (`DigitalAccessReady` with the download limit) and on WhatsApp. It locks the lead and stops when it is
+   already paid, so no second access and no second Purchase.
+5. "Pengingat bayar H+1" (follow-up in Menunggu pembayaran) also goes by email (`DigitalPaymentReminder`, no account
+   numbers), alone while WhatsApp cannot send. New digital agencies get this rule switched on; "Sapaan H+1" stays off.
+
+With iPaymu on, the form does nothing new (the `payment` after-submit flow applies). Retail and property are untouched.
+Emails go from `MAIL_FROM_ADDRESS`; an agency's own sending domain needs that domain verified (SPF/DKIM) with the mail
+provider first. No migration.

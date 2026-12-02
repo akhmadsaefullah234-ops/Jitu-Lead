@@ -94,6 +94,23 @@ class Alerts
         ]);
     }
 
+    /** The digital purchase form could not record the purchase on its own (App\Digital\FormPurchase): why, for a person. */
+    public function purchaseNeedsAdmin(Lead $lead, string $why): void
+    {
+        $tenant = $this->current->get();
+
+        if ($tenant === null) {
+            return;
+        }
+
+        $this->send($this->recipients($tenant, $lead, withAdmins: true), 'notify_messages', [
+            'title' => 'Pembelian formulir perlu dicek',
+            'body' => Str::limit(collect([$lead->name, $why])->filter()->implode(' · '), 140),
+            'url' => Inbox::getUrl(['lead' => $lead->getKey()], tenant: $tenant),
+            'tag' => 'purchase-'.$lead->getKey(),
+        ]);
+    }
+
     public function newMessage(Lead $lead, WaMessage $message): void
     {
         $tenant = $this->current->get();
