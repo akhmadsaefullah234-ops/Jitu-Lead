@@ -4,6 +4,7 @@ namespace App\Automation;
 
 use App\Actions\MoveLeadToStage;
 use App\Actions\SendWhatsAppMessage;
+use App\Ai\AdminAmounts;
 use App\Billing\PlanLimits;
 use App\Enums\MessageStatus;
 use App\Enums\Role;
@@ -92,8 +93,8 @@ class StageAutomation
 
         $lead->loadMissing('stage');
 
-        if ($message->type === 'image' && $this->on('payment_proof') && $this->stages()->is($lead->stage, RetailStages::PAYMENT) && $lead->paid_at === null) {
-            $this->paymentProof($lead);
+        if (self::proofFile($message) && $this->on('payment_proof') && $lead->paid_at === null && $this->expectsProof($lead)) {
+            $this->paymentProof($lead, $message);
 
             return;
         }
@@ -104,12 +105,50 @@ class StageAutomation
         }
     }
 
+    /** A picture, or a PDF (a bank's transfer receipt). */
+    public static function proofFile(WaMessage $message): bool
+    {
+        return $message->type === 'image' || ($message->type === 'document'
+            && (str_contains(mb_strtolower((string) ($message->media['mime_type'] ?? '')), 'pdf') || str_ends_with(mb_strtolower((string) ($message->media['filename'] ?? '')), '.pdf')));
+    }
+
+    /**
+     * A transfer proof may come in (Prompt AO, leads #1280 and #1291): the lead waits for payment ("Menunggu
+     * pembayaran", never COD), or pays by transfer, is in "Order masuk" or "Menunggu pembayaran", and was sent the
+     * payment instruction or the admin's details (a person's message naming ongkir/total). Not paid yet.
+     */
+    public function expectsProof(Lead $lead): bool
+    {
+        if ($lead->paid_at !== null || $lead->payment_type === 'cod') {
+            return false;
+        }
+
+        $lead->loadMissing('stage');
+
+        if ($this->stages()->is($lead->stage, RetailStages::PAYMENT)) {
+            return true;
+        }
+
+        return $lead->payment_type === 'transfer' && $this->stages()->is($lead->stage, RetailStages::ORDER)
+            && ($lead->payment_instruction_sent_at !== null || self::adminDetails($lead));
+    }
+
+    /** A person (Inbox, or WhatsApp on the phone) wrote the order's shipping cost or total in the chat lately. */
+    private static function adminDetails(Lead $lead): bool
+    {
+        $conversation = WaConversation::query()->where('lead_id', $lead->getKey())->first();
+
+        return $conversation !== null && WaMessage::query()->where('conversation_id', $conversation->getKey())->where('direction', 'out')
+            ->where(fn ($q) => $q->where('origin', 'agent')->orWhere('from_phone', true))->where('created_at', '>=', now()->subDays(14))
+            ->orderByDesc('id')->limit(50)->pluck('body')->contains(fn ($body) => AdminAmounts::named((string) $body) !== []);
+    }
+
     /** Rule 3: flags the lead for a person to check; nothing here (or the AI) says the payment was received. */
-    private function paymentProof(Lead $lead): void
+    private function paymentProof(Lead $lead, ?WaMessage $message = null): void
     {
         $first = $lead->payment_proof_at === null;
         $lead->forceFill(['payment_proof_at' => now()])->save();
-        $lead->activities()->create(['type' => 'payment_proof', 'body' => 'Bukti transfer masuk, perlu dicek']);
+        $lead->activities()->create(['type' => 'payment_proof', 'body' => 'Bukti transfer masuk, perlu dicek'] + ($message ? ['meta' => ['message_id' => $message->getKey()]] : []));
 
         if (! $first) {
             return;

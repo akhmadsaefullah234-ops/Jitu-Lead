@@ -23,6 +23,7 @@ use App\Ai\MediaRequest;
 use App\Ai\OrderConfirmation;
 use App\Ai\OtherBot;
 use App\Ai\PackageStatus;
+use App\Ai\PaymentProofReply;
 use App\Ai\ProductContext;
 use App\Ai\PropertyClientFacts;
 use App\Ai\PropertyGuard;
@@ -104,6 +105,11 @@ class GenerateAiReply
 
     public const SAFE_PAYMENT_REPLY = 'Terima kasih kak, pesanannya sudah kami catat. Mohon pilih cara bayar: COD atau transfer 😊 Admin akan melanjutkan.';
 
+    /** The same, for a buyer whose way of paying is already known: it is not asked again (Prompt AO, #1280). */
+    public const SAFE_PAYMENT_KNOWN_REPLY = 'Terima kasih kak, pesanannya sudah kami catat 😊 Admin kami akan mengecek dan melanjutkan.';
+
+    public const PAYMENT_KNOWN_NOTE = 'PERBAIKI: balasanmu sebelumnya menyebut pembayaran, transfer atau dana sudah diterima. Hanya agen yang bisa memeriksa rekening. Tulis ulang tanpa menyebut pembayaran diterima atau lunas; cara bayar pembeli sudah diketahui, jangan menanyakannya lagi.';
+
     public const INVENTED_NOTE = 'PERBAIKI: balasanmu sebelumnya menyebut angka ongkir atau total yang tidak berasal dari cek ongkir. Tulis ulang balasannya hanya dengan angka dari hasil cek ongkir di atas.';
 
     /** The second try after an empty answer (cut off, refused, or only tool calls). */
@@ -158,14 +164,17 @@ class GenerateAiReply
         // A new property agency's AI prepares drafts until "Naikkan ke Auto" (AutoGate).
         $mode = AutoGate::effective($channel?->ai_mode, $this->current->get());
 
-        if ($inbound->direction !== 'in' || ! in_array($inbound->type, self::ANSWERS, true) || $mode === null || $mode === AiMode::Off || ! $this->ai->configured()) {
+        // A transfer proof (picture or PDF) Otomatisasi tahap flagged gets the system's fixed reply (Prompt AO).
+        $proof = $inbound->direction === 'in' && ! in_array($inbound->type, self::ANSWERS, true) && PaymentProofReply::flagged($inbound);
+
+        if ($inbound->direction !== 'in' || (! in_array($inbound->type, self::ANSWERS, true) && ! $proof) || $mode === null || $mode === AiMode::Off || ! $this->ai->configured()) {
             return null;
         }
 
         // Text as typed; a location as words the AI can use for an address or shipping. A voice note is read further down.
-        $text = $inbound->type === 'audio' ? '' : trim((string) MessageContent::forAi($inbound));
+        $text = $inbound->type === 'audio' || $proof ? '' : trim((string) MessageContent::forAi($inbound));
 
-        if ($text === '' && $inbound->type !== 'audio') {
+        if ($text === '' && $inbound->type !== 'audio' && ! $proof) {
             return null;
         }
 
@@ -182,7 +191,7 @@ class GenerateAiReply
 
         // Another business's automatic reply, or a chat answering our automatic replies within seconds again and
         // again: not a client. The AI keeps out of it for a day, says nothing back, and an agent is told.
-        if ($mode === AiMode::Auto && ($why = OtherBot::detect($conversation, $inbound, $text)) !== null) {
+        if ($mode === AiMode::Auto && ! $proof && ($why = OtherBot::detect($conversation, $inbound, $text)) !== null) {
             // The same instance the handoff draft may pause again, so a shorter "Jeda setelah diserahkan" never shortens it.
             $inbound->conversation->pauseAiFor(OtherBot::PAUSE_HOURS * 3600);
 
@@ -194,6 +203,14 @@ class GenerateAiReply
             $this->quiet($inbound, AiSettings::of($tenant), $until);
 
             return null;
+        }
+
+        // The proof itself, or the buyer's text within seconds of it ("lupa ngirim semalam"): one fixed reply for both,
+        // never the model's (which may call it paid). Nothing more when the proof already got it.
+        $proofMessage = $proof ? $inbound : ($inbound->type === 'text' ? PaymentProofReply::justBefore($conversation, $inbound) : null);
+
+        if ($proofMessage !== null) {
+            return $this->proofReply($inbound, $mode, $conversation, $proofMessage);
         }
 
         if ($inbound->type === 'audio') {
@@ -655,14 +672,24 @@ class GenerateAiReply
             // Only a person who checked the account may tell a buyer the payment arrived (Otomatisasi tahap, rule 3).
             // It is written again once without that; if it still says so, the buyer gets a short safe reply and an agent is told.
             if (($retail || $digital !== null) && ShopTools::claimsPaymentReceived($answer)) {
+                // A proof came in and has not been answered: its fixed reply, never the model's (Prompt AO, #1280).
+                if ($retail && $digital === null && $lead !== null && $lead->paid_at === null && $lead->payment_proof_at !== null
+                    && ($latest = $this->latestProof($conversation)) !== null && ! PaymentProofReply::answered($conversation, $latest, $reply = PaymentProofReply::text($tenant))
+                    && PaymentProofReply::claim($latest)) {
+                    return $this->safeReplyAndHandoff($inbound, $mode, $shop, $confirmed ?? $formOrder, 'AI hampir menyatakan pembayaran diterima; bukti transfer masuk, perlu dicek agen', $reply);
+                }
+
+                $known = $lead !== null && in_array($lead->payment_type, ShopTools::PAYMENTS, true);
+
                 if (! $last) {
-                    $retry = $digital !== null ? self::DIGITAL_PAYMENT_NOTE : self::PAYMENT_NOTE;
+                    $retry = $digital !== null ? self::DIGITAL_PAYMENT_NOTE : ($known ? self::PAYMENT_KNOWN_NOTE : self::PAYMENT_NOTE);
 
                     continue;
                 }
 
+                // The way of paying the buyer already chose is never asked again.
                 return $this->safeReplyAndHandoff($inbound, $mode, $shop, $confirmed ?? $formOrder, 'AI hampir menyatakan pembayaran diterima; pembayaran harus dicek agen',
-                    $digital !== null ? self::SAFE_DIGITAL_PAYMENT_REPLY : null, $digital?->actions() ?? []);
+                    $digital !== null ? self::SAFE_DIGITAL_PAYMENT_REPLY : ($known ? self::SAFE_PAYMENT_KNOWN_REPLY : null), $digital?->actions() ?? []);
             }
 
             // Names, places and orders come only from this buyer: another buyer's (from a learned example) is
@@ -794,6 +821,23 @@ class GenerateAiReply
         }
 
         return $draft;
+    }
+
+    /**
+     * The fixed reply to a transfer proof (App\Ai\PaymentProofReply): once per proof, never while an agent is
+     * replying (the flag and the notifications went out already), never "lunas" or an amount.
+     */
+    private function proofReply(WaMessage $inbound, AiMode $mode, WaConversation $conversation, WaMessage $proof): ?AiDraft
+    {
+        $reply = PaymentProofReply::text($this->current->get());
+
+        if ($conversation->aiPaused() || PaymentProofReply::answered($conversation, $proof, $reply) || ! PaymentProofReply::claim($proof)) {
+            return null;
+        }
+
+        return $mode === AiMode::Draft
+            ? $this->draft($inbound, $reply, AiDraft::PENDING, null, false)
+            : $this->sendAutomatically($inbound, $reply, [], [], false);
     }
 
     /**
@@ -1435,6 +1479,13 @@ class GenerateAiReply
             'reason' => $reason,
             'api_call' => $apiCall,
         ]);
+    }
+
+    /** The newest flagged transfer proof in this chat. */
+    private function latestProof(WaConversation $conversation): ?WaMessage
+    {
+        return WaMessage::query()->where('conversation_id', $conversation->getKey())->where('direction', 'in')->whereIn('type', ['image', 'document'])
+            ->orderByDesc('id')->limit(10)->get()->first(fn (WaMessage $m) => PaymentProofReply::flagged($m));
     }
 
     private function actor($lead): ?User

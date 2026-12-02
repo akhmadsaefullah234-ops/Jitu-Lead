@@ -272,6 +272,12 @@ class ManageAiKnowledge extends ManageRecords
                             Radio::make('quiet_mode')->label('Di jam malam')->options(AiSettings::QUIET_MODES)->columnSpanFull(),
                             Textarea::make('quiet_message')->label('Sambutan jam malam')->rows(2)->maxLength(500)->columnSpanFull(),
                         ]),
+                    Section::make('Bukti transfer dari pembeli')->compact()
+                        ->visible(fn () => app(CurrentTenant::class)->get()?->industry()->key === 'retail')
+                        ->schema([
+                            Textarea::make('proof_message')->label('Balasan saat bukti transfer masuk')->rows(2)->maxLength(500)
+                                ->helperText('Dikirim sistem satu kali per bukti (gambar atau PDF) dari pembeli transfer yang belum lunas, bukan ditulis AI. Jangan menulis lunas, diterima, atau nominal: teks seperti itu diganti balasan bawaan. Pembayaran tetap dikonfirmasi admin.'),
+                        ]),
                     Section::make('Lampiran sambutan (hanya mode otomatis)')->compact()
                         ->schema([
                             Select::make('welcome_assets')->label('Lampirkan di balasan otomatis pertama ke tiap lead')->multiple()->maxItems(AiSettings::MAX_WELCOME_ASSETS)

@@ -87,6 +87,7 @@ final class AiSettings
             'quiet_until' => $this->values['quiet_until'] ?? null,
             'quiet_mode' => $this->quietMode(),
             'quiet_message' => $this->quietMessage(),
+            'proof_message' => $this->proofMessage(),
             'welcome_assets' => $this->welcomeAssets(),
             'agent_pause' => $this->agentPauseMinutes(),
             'handoff_pause' => $this->handoffPauseMinutes(),
@@ -119,6 +120,8 @@ final class AiSettings
             'quiet_until' => $from !== null && $until !== null && $from !== $until ? $until : null,
             'quiet_mode' => array_key_exists($data['quiet_mode'] ?? '', self::QUIET_MODES) ? $data['quiet_mode'] : 'greet',
             'quiet_message' => mb_substr(trim((string) ($data['quiet_message'] ?? '')), 0, 500) ?: self::DEFAULT_QUIET_MESSAGE,
+            // A text that would call the payment received, or name an amount, is not kept: the default reply is used.
+            'proof_message' => ($proof = mb_substr(trim((string) ($data['proof_message'] ?? '')), 0, 500)) !== '' && $proof !== PaymentProofReply::DEFAULT && PaymentProofReply::safe($proof) ? $proof : null,
             'welcome_assets' => self::ids($data['welcome_assets'] ?? []),
             'agent_pause' => max(1, min(self::MAX_PAUSE_MINUTES, (int) ($data['agent_pause'] ?? self::defaultAgentPause()))),
             'handoff_pause' => max(0, min(self::MAX_PAUSE_MINUTES, (int) ($data['handoff_pause'] ?? 0))),
@@ -268,6 +271,14 @@ final class AiSettings
     public function quietMode(): string
     {
         return array_key_exists($this->values['quiet_mode'] ?? '', self::QUIET_MODES) ? $this->values['quiet_mode'] : 'greet';
+    }
+
+    /** The fixed reply to a buyer's transfer proof (App\Ai\PaymentProofReply). */
+    public function proofMessage(): string
+    {
+        $own = trim((string) ($this->values['proof_message'] ?? ''));
+
+        return $own !== '' && PaymentProofReply::safe($own) ? $own : PaymentProofReply::DEFAULT;
     }
 
     public function quietMessage(): string

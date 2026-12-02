@@ -318,7 +318,8 @@ class StageAutomationTest extends TestCase
         $draft = $this->inShop(fn () => AiDraft::query()->where('message_id', $message->id)->first());
         $this->assertSame(AiDraft::SENT, $draft->status);
         $this->assertStringContainsString('pembayaran harus dicek agen', $draft->reason);
-        $this->assertSame([GenerateAiReply::SAFE_PAYMENT_REPLY], array_slice($this->sent(), -1));
+        // "Sudah transfer" made the way of paying known: it is not asked again (Prompt AO, #1280).
+        $this->assertSame([GenerateAiReply::SAFE_PAYMENT_KNOWN_REPLY], array_slice($this->sent(), -1));
         $this->assertNotContains('Pembayaran Kakak sudah kami terima, pesanan segera dikirim ya.', $this->sent());
         $this->assertSame(1, $this->inShop(fn () => LeadActivity::query()->where('type', 'ai_handoff')->count()));
         $this->assertFalse(ShopTools::claimsPaymentReceived('Begitu pembayaran diterima, pesanan langsung kami kirim.'));

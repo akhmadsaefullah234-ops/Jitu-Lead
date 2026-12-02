@@ -17,7 +17,7 @@ class StageAutomationSettings
         'order_confirmed' => ['Pembeli konfirmasi → Menunggu pembayaran (transfer) atau Dikemas & dikirim (COD)',
             'Saat AI atau agen mencatat pesanan yang sudah dikonfirmasi pembeli.', []],
         'payment_proof' => ['Gambar saat Menunggu pembayaran → tandai "Bukti transfer masuk"',
-            'Admin dan agen pemilik lead diberi notifikasi untuk mengecek. AI tidak pernah menyatakan pembayaran diterima; agen menekan "Pembayaran diterima" untuk lanjut ke Dikemas & dikirim.', []],
+            'Juga gambar atau PDF dari pembeli transfer di Order masuk yang sudah dikirimi instruksi bayar atau rincian admin. Admin dan agen pemilik lead diberi notifikasi untuk mengecek, dan pembeli dibalas sistem sekali per bukti (bukan AI; tidak saat agen sedang membalas). AI tidak pernah menyatakan pembayaran diterima; agen menekan "Pembayaran diterima" untuk lanjut ke Dikemas & dikirim.', []],
         'tracking' => ['Nomor resi diisi → kirim WhatsApp resi dan pindah ke Dikemas & dikirim',
             'Pesan ke pembeli berisi kurir, nomor resi, dan tautan lacak.', []],
         'delivered' => ['Setelah resi dikirim → Selesai',
