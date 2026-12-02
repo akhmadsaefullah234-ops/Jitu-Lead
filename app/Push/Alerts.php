@@ -61,7 +61,7 @@ class Alerts
     }
 
     /** A buyer waiting to pay sent a picture, probably the transfer receipt: the owner and the admins check it. */
-    public function paymentProof(Lead $lead): void
+    public function paymentProof(Lead $lead, bool $uploaded = false): void
     {
         $tenant = $this->current->get();
 
@@ -71,8 +71,8 @@ class Alerts
 
         $this->send($this->recipients($tenant, $lead, withAdmins: true), 'notify_messages', [
             'title' => 'Bukti transfer masuk, perlu dicek',
-            'body' => collect([$lead->name, $lead->phone])->filter()->implode(' · '),
-            'url' => Inbox::getUrl(['lead' => $lead->getKey()], tenant: $tenant),
+            'body' => collect([$lead->name, $lead->phone, $uploaded ? 'lewat halaman unggah' : null])->filter()->implode(' · '),
+            'url' => $uploaded ? LeadResource::getUrl('edit', ['record' => $lead], tenant: $tenant) : Inbox::getUrl(['lead' => $lead->getKey()], tenant: $tenant),
             'tag' => 'payment-'.$lead->getKey(),
         ]);
     }

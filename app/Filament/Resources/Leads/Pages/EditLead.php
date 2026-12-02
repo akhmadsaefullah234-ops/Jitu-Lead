@@ -42,6 +42,7 @@ class EditLead extends EditRecord
                     Notification::make()->title('Pembayaran dicatat diterima')->success()->send();
                 }),
             DigitalPaymentAction::make(fn () => $this->record, after: fn () => $this->refreshFormData(['paid_at', 'access_link', 'stage_id'])),
+            DigitalPaymentAction::rejectProof(fn () => $this->record),
             DigitalPaymentAction::sendLink(fn () => $this->record),
             ActionGroup::make([
                 DigitalAccessActions::resend(fn () => $this->record),

@@ -48,6 +48,16 @@ return [
             'report' => false,
         ],
 
+        // Transfer proofs buyers upload on /bukti/{token} (App\Digital\PaymentProofs): {tenant}/{lead}/{random}.ext,
+        // never served directly, only to members of that agency (App\Http\Controllers\PaymentProofFileController).
+        'proofs' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private/proof'),
+            'serve' => false,
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

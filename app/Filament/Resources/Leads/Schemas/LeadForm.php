@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Leads\Schemas;
 
 use App\Automation\StageAutomationSettings;
 use App\Catalog\ProductMatcher;
+use App\Digital\PaymentProofs;
 use App\Enums\Interest;
 use App\Enums\Need;
 use App\Enums\PaymentMethod;
@@ -187,6 +188,11 @@ class LeadForm
                                 ? new HtmlString('<a href="'.e($record->ad_url).'" target="_blank" rel="noopener nofollow" style="text-decoration:underline">'.e($record->ad_url).'</a>')
                                 : (string) $record?->ad_url),
                     ]),
+                Section::make('Bukti transfer')
+                    ->description('Diunggah pembeli lewat halaman unggah dari email instruksi bayar. Cek mutasi rekening sebelum menekan Pembayaran diterima.')
+                    ->columnSpanFull()->collapsible()
+                    ->visible(fn (?Lead $record) => $record !== null && PaymentProofs::applies($record) && PaymentProofs::all($record)->isNotEmpty())
+                    ->schema([View::make('filament.lead-payment-proofs')]),
                 Section::make('Jawaban formulir')
                     ->columnSpanFull()->collapsible()
                     ->visible(fn (?Lead $record) => filled($record?->custom_fields['formulir'] ?? null) || filled($record?->custom_fields['foto_formulir'] ?? null))
