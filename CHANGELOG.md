@@ -4,6 +4,15 @@
 
 ### JITU LEAD
 
+* Alamat Kota Bogor tidak lagi menahan rincian pesanan (Prompt AO bagian 1, 2-12-2026, lead #1283 dan #1290): dengan
+  "Hanya pakai tarif Everpro", alamat lead yang lokasi Everpro-nya belum pasti tetap dihargai Rp0 bila promo produk
+  gratis ongkir ke provinsinya (Jawa & Bali), sehingga AI mengirim rincian tanpa "ongkir sedang dicek"; potongan yang
+  tidak gratis penuh tetap seperti sebelumnya. Lokasi Everpro dipilih otomatis bila kode pos dan kecamatan formulir
+  cocok dengan tepat satu kandidat ("Dipilih otomatis: kode pos"); kecamatan yang tidak cocok dengan kode posnya
+  ditandai untuk CS (catatan dan notifikasi "Alamat perlu dicek CS"), tidak diubah diam-diam. "Yang lainnya sudah
+  sesuai", "lainnya sudah benar", "betul", "benar" dikenali sebagai persetujuan atas rincian admin; balasan yang memuat
+  perubahan tetap ke CS. Belum di-deploy.
+
 * Pesanan dengan rincian manual admin tetap diproses AI sampai closing dan resi (Prompt AF, 30-11-2026, susulan #157,
   lead #1251): saat angka admin berlaku (`AdminAmounts`) dan pembeli menyetujui (ya biasa, atau hanya memilih COD/transfer),
   pesanan dicatat otomatis lewat alur catat pesanan yang ada dengan ongkir dan total dari admin (tidak dihitung ulang,

@@ -58,6 +58,23 @@ class ShippingPromos
         return self::pick(self::matching($items, $province), $price);
     }
 
+    /**
+     * The promo that makes shipping free to this destination whatever the courier charges ("Gratis ongkir", or a
+     * maximum of Rp0), or null. The buyer then pays Rp0 even before the provider's price is known (Prompt AO).
+     *
+     * @param  list<ShippingItem>  $items
+     */
+    public static function free(array $items, ?string $province): ?string
+    {
+        foreach (self::matching($items, $province) as $rule) {
+            if ($rule['type'] === 'free' || ($rule['type'] === 'cap' && $rule['amount'] === 0)) {
+                return $rule['label'];
+            }
+        }
+
+        return null;
+    }
+
     /** @return array{0: int, 1: ?string} the single rule that takes the most off this price */
     private static function pick(array $rules, int $price): array
     {

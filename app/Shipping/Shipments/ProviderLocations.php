@@ -120,7 +120,17 @@ final class ProviderLocations
             Log::warning('Provider location province differs', ['tenant' => $this->current->id(), 'lead' => $lead->getKey(), 'note' => $warning]);
         }
 
-        return $this->keep($lead, $key, $state, $place, $candidates, $note);
+        $state = $this->keep($lead, $key, $state, $place, $candidates, $note);
+
+        // A kecamatan that does not belong to the postal code is never corrected silently: CS is told, once per address.
+        $why = 'Alamat perlu dicek: '.$note.'. Lokasi '.Carriers::label($provider->key()).' belum dipilih; pilih lokasi yang benar sebelum buat resi.';
+
+        if (self::districtConflict($lead) && ! $lead->activities()->where('type', 'note')->where('body', $why)->exists()) {
+            $lead->activities()->create(['type' => 'note', 'body' => $why]);
+            app(StatusNotices::class)->alertLead($lead, 'Alamat perlu dicek CS', $why);
+        }
+
+        return $state;
     }
 
     /**
@@ -183,11 +193,22 @@ final class ProviderLocations
         }
 
         if ($close->count() > 1) {
+            if (($picked = self::byPostalAndDistrict($close->all(), $postal, $kecamatan)) !== null) {
+                return [self::EXACT, $picked, $byPostal, $this->notes([...$notes, self::AUTO_PICKED], $postal, $picked)];
+            }
+
             return [self::MULTIPLE, null, $close->all(), $this->notes([...$notes, $close->count().' lokasi sama cocoknya'], $postal, null)];
         }
 
         // 2. Same kecamatan, only one place of it under the postal code.
         $inKec = collect($byPostal)->filter(fn (CarrierLocation $l) => $kecamatan !== '' && $l->district !== null && self::same(self::norm($l->district), $kecamatan))->values();
+
+        // The form's kecamatan is not one of the postal code's (lead #1290: "Bogor Barat" with Gunung Sindur's postal
+        // code): nothing is picked or corrected silently; CS is told (match()).
+        if ($postal !== null && $kecamatan !== '' && $inKec->isEmpty() && ($others = self::districtsOf($byPostal, $postal)) !== []) {
+            return [self::MULTIPLE, null, array_slice($byPostal, 0, 20), $this->notes([...$notes,
+                sprintf(self::DISTRICT_CONFLICT, $parts['kecamatan'] ?? '', $postal, implode(', ', $others))], $postal, null)];
+        }
 
         if ($inKec->count() === 1 && $kelurahan === '') {
             return [self::EXACT, $inKec->first(), $byPostal, $this->notes([...$notes, 'dicocokkan dari kecamatan'], $postal, $inKec->first())];
@@ -203,9 +224,54 @@ final class ProviderLocations
             return [self::EXACT, $byPostal[0], $byPostal, $this->notes([...$notes, 'hanya satu lokasi untuk kode pos ini'], $postal, $byPostal[0])];
         }
 
+        // 3. The kelurahan is not found for certain, but the form's postal code and kecamatan fit exactly one place (Prompt AO).
+        if (($picked = self::byPostalAndDistrict($inKec->all(), $postal, $kecamatan)) !== null) {
+            return [self::EXACT, $picked, $byPostal, $this->notes([...$notes, 'kelurahan "'.($parts['kelurahan'] ?? '-').'" tidak ditemukan pasti', self::AUTO_PICKED], $postal, $picked)];
+        }
+
         $list = $inKec->isNotEmpty() ? $inKec->all() : $byPostal;
 
         return [self::MULTIPLE, null, array_slice($list, 0, 20), $this->notes([...$notes, 'kelurahan "'.($parts['kelurahan'] ?? '-').'" tidak ditemukan pasti'], $postal, null)];
+    }
+
+    /** Written to the note of a place picked by the form's postal code and kecamatan. */
+    public const AUTO_PICKED = 'Dipilih otomatis: kode pos';
+
+    /** The form's kecamatan does not belong to its postal code: CS checks the address. */
+    public const DISTRICT_CONFLICT = 'kecamatan "%s" tidak cocok dengan kode pos %s (kecamatan kode pos itu: %s); periksa alamat';
+
+    /**
+     * The one candidate that has the form's postal code and lies in its kecamatan; null without both, or when none or
+     * several do (never a guess).
+     *
+     * @param  list<CarrierLocation>  $places
+     */
+    private static function byPostalAndDistrict(array $places, ?string $postal, string $kecamatan): ?CarrierLocation
+    {
+        if ($postal === null || $kecamatan === '') {
+            return null;
+        }
+
+        $fit = array_values(array_filter($places, fn (CarrierLocation $l) => $l->postalCode === $postal && $l->district !== null && self::same(self::norm($l->district), $kecamatan)));
+
+        return count($fit) === 1 ? $fit[0] : null;
+    }
+
+    /**
+     * The kecamatan names of the places under this postal code.
+     *
+     * @param  list<CarrierLocation>  $places
+     * @return list<string>
+     */
+    private static function districtsOf(array $places, string $postal): array
+    {
+        return array_values(array_unique(array_filter(array_map(fn (CarrierLocation $l) => $l->postalCode === $postal ? $l->district : null, $places), fn ($d) => filled($d))));
+    }
+
+    /** The lead's address names a kecamatan its postal code does not have (DISTRICT_CONFLICT in the note). */
+    public static function districtConflict(Lead $lead): bool
+    {
+        return str_contains((string) $lead->provider_location_note, 'tidak cocok dengan kode pos');
     }
 
     /**

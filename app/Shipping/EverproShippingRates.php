@@ -193,6 +193,13 @@ class EverproShippingRates implements ShippingProvider
             return $admin(self::ADMIN_EVERPRO_FAILED);
         }
 
+        // The lead's place is not certain at Everpro, but the buyer's shipping is: free to this province (Prompt AO,
+        // Kota Bogor). Everpro's price is only the shop's cost, settled when CS picks the place for the resi.
+        if (($place === 'unclear' || in_array($place, [self::ADMIN_PLACE_UNCERTAIN, self::ADMIN_PLACE_NOT_FOUND], true))
+            && ($free = $this->freeWhileUncertain($request, $lead, $zone)) !== null) {
+            return $free;
+        }
+
         if ($place === 'unclear') {
             return $unclear();
         }
@@ -230,6 +237,32 @@ class EverproShippingRates implements ShippingProvider
         return $zone->copy([
             'status' => ShippingQuote::OK, 'message' => 'Ongkir dihitung dari tarif Everpro.', 'options' => $options,
             'zone' => null, 'source' => ShippingSettings::EVERPRO, 'sourceNote' => null, 'adminReason' => null,
+        ]);
+    }
+
+    /** Told with a free-shipping quote whose Everpro place is not certain yet. */
+    public const FREE_UNCERTAIN_NOTE = 'gratis ongkir; lokasi Everpro belum pasti, dipilih CS saat buat resi';
+
+    /**
+     * Rp0 for every courier asked when the lead's own address is complete but its Everpro place is not certain
+     * ("perlu dipilih", "tidak ketemu") and a product's promo makes shipping to its province free. Null otherwise:
+     * a discount that is not free stays as it was (no base price to take it off).
+     */
+    private function freeWhileUncertain(ShippingRequest $request, ?Lead $lead, ShippingQuote $zone): ?ShippingQuote
+    {
+        if ($lead === null || ! LeadQuote::isOwnCity($lead, $zone->city) || blank($zone->province) || $zone->items === []
+            || ProviderLocations::key($lead) !== $lead->provider_location_key
+            || ! in_array($lead->provider_location_state, [ProviderLocations::MULTIPLE, ProviderLocations::NONE], true)
+            || str_contains((string) $lead->provider_location_note, 'belum ada kode pos atau kelurahan')
+            || ($label = ShippingPromos::free($zone->items, $zone->province)) === null) {
+            return null;
+        }
+
+        $options = array_map(fn (string $courier) => new ShippingOption($courier, 0, null, null, null, $label), $request->couriers ?? $this->settings->couriers());
+
+        return $options === [] ? null : $zone->copy([
+            'status' => ShippingQuote::OK, 'message' => 'Gratis ongkir ke '.$zone->province.' ('.$label.').', 'options' => $options,
+            'zone' => null, 'source' => ShippingSettings::EVERPRO, 'sourceNote' => self::FREE_UNCERTAIN_NOTE, 'adminReason' => null,
         ]);
     }
 

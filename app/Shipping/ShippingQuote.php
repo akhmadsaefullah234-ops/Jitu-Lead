@@ -195,7 +195,8 @@ final class ShippingQuote
                 'ongkir_normal_teks' => $o->discount() > 0 ? self::rupiah($o->normalPrice) : null,
                 'potongan_ongkir' => $o->discount() > 0 ? $o->discount() : null,
                 'potongan_ongkir_teks' => $o->discount() > 0 ? self::rupiah($o->discount()) : null,
-                'promo_ongkir' => $o->discount() > 0 ? $o->promo : null,
+                // A free-shipping promo priced before the courier's price is known (Prompt AO) still names its promo.
+                'promo_ongkir' => $o->discount() > 0 || ($o->price === 0 && $o->promo !== null) ? $o->promo : null,
                 'estimasi' => $o->eta(),
                 'total' => $subtotal !== null ? $subtotal + $o->price : null,
                 'total_teks' => $subtotal !== null ? self::rupiah($subtotal + $o->price) : null,

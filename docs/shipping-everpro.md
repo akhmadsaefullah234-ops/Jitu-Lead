@@ -379,6 +379,22 @@ kelurahan they have. The form shows "Ongkir dihitung setelah kecamatan dan kelur
 incomplete and "Ongkir akan dikonfirmasi lewat WhatsApp." when Everpro cannot price it. The welcome message then says
 nothing about shipping.
 
+**Free shipping while the place is uncertain (Prompt AO, Kota Bogor, leads #1283/#1290).** When the lead's own
+address is complete but its Everpro match is `multiple` or `none` (not "alamat belum ada kode pos atau kelurahan"),
+and a product's promo makes shipping to the destination province free (`ShippingPromos::free`: type `free`, or `cap`
+Rp0), `strict` returns an OK quote with Rp0 for each courier asked, promo label kept, `sourceNote`
+`EverproShippingRates::FREE_UNCERTAIN_NOTE`, without asking Everpro. The buyer pays nothing for shipping whatever
+Everpro charges; Everpro's price is the shop's cost, settled when CS picks the place in Buat resi (resi otomatis keeps
+waiting for `exact`). A promo that is not fully free (a fixed discount outside Java) has no base price to take off:
+unchanged.
+
+**Matching (`ProviderLocations::find`).** For a `multiple` result, the candidates are compared with the form's postal
+code and kecamatan: exactly one fit is picked (`exact`, note "Dipilih otomatis: kode pos"); none or several stay
+`multiple`. A form kecamatan that none of the postal code's places has (lead #1290: Bogor Barat with Gunung Sindur's
+16340) stays `multiple` with the note `kecamatan "…" tidak cocok dengan kode pos …`, and `match()` writes the lead note
+"Alamat perlu dicek: …" and sends "Alamat perlu dicek CS" to the admins and the lead's owner, once per address. The
+address itself is never changed.
+
 For the lead's own city, a cost already on the lead is kept (`Shipping::keptCost`): a cost CS typed
 (`shipping_cost_source` null, source label "isian manual CS") always wins over a new price and stays null; a cost the
 buyer already agreed to (`everpro`, `zone`) is kept when Everpro cannot price it now, so `RecordOrder` is not blocked.
