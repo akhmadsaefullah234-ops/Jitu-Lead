@@ -3,6 +3,7 @@
 namespace App\Mail;
 
 use App\Mail\Concerns\FromAgency;
+use App\Mail\Contracts\ForAgencyBuyer;
 use App\Models\Lead;
 use App\Models\Tenant;
 use Illuminate\Mail\Mailable;
@@ -12,9 +13,9 @@ use Illuminate\Mail\Mailables\Envelope;
 /**
  * To the buyer of a digital product: the signed access link, after iPaymu (App\Automation\DigitalStageAutomation)
  * or after a person pressed "Pembayaran diterima". The latter passes the download limit and is sent in the agency's
- * name (App\Mail\Concerns\FromAgency); the iPaymu email is as it was.
+ * name (App\Mail\Concerns\FromAgency); the iPaymu email is as it was, unless the agency has an active sender (Prompt AJ).
  */
-class DigitalAccessReady extends Mailable
+class DigitalAccessReady extends Mailable implements ForAgencyBuyer
 {
     use FromAgency;
 
@@ -24,7 +25,7 @@ class DigitalAccessReady extends Mailable
     {
         $subject = 'Akses '.($this->lead->property?->name ?? 'produk').' dari '.$this->tenant->name;
 
-        return $this->downloads !== null ? $this->agencyEnvelope($this->tenant, $subject) : new Envelope(subject: $subject);
+        return $this->downloads !== null || $this->sendsAsAgency() ? $this->agencyEnvelope($this->tenant, $subject) : new Envelope(subject: $subject);
     }
 
     public function content(): Content

@@ -3,6 +3,7 @@
 namespace App\Mail;
 
 use App\Mail\Concerns\FromAgency;
+use App\Mail\Contracts\ForAgencyBuyer;
 use App\Models\Lead;
 use App\Models\Tenant;
 use App\Shipping\ShippingQuote;
@@ -14,7 +15,7 @@ use Illuminate\Mail\Mailables\Envelope;
  * The follow-up "Pengingat bayar" of a digital agency by email (App\Actions\RunFollowUps): the rule's own text, the
  * amount still awaited and the deadline. No account numbers: those stay in the instructions sent before.
  */
-class DigitalPaymentReminder extends Mailable
+class DigitalPaymentReminder extends Mailable implements ForAgencyBuyer
 {
     use FromAgency;
 

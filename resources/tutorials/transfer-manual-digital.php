@@ -20,7 +20,7 @@ return [
     'tips' => [
         'Sebelum nomor WhatsApp agensi tersambung di <b>Koneksi WhatsApp</b>, alur tetap berjalan lewat email. Aktivitas lead mencatat <b>WhatsApp tidak tersedia</b>, dan pesan WhatsApp mulai terkirim begitu nomor tersambung.',
         'Agensi yang sudah punya lead dari sebelum fitur ini menyalakan <b>Pengingat bayar H+1</b> sendiri di menu <b>Follow-up</b>; agensi digital baru mendapatkannya menyala.',
-        'Email dikirim dari alamat platform dengan nama agensi sebagai pengirim. Untuk memakai domain pengirim sendiri nanti, domain itu perlu diverifikasi di layanan email platform (catatan SPF dan DKIM di DNS domain Anda); hubungi admin platform untuk mengaturnya.',
+        'Email ke pembeli dikirim dengan nama agensi Anda. Pengelola JITU LEAD bisa memasang alamat pengirim khusus agensi, di subdomain jitulead.com (misalnya <b>halo@</b> nama-agensi<b>.jitulead.com</b>), setelah domainnya diverifikasi. Balasan pembeli masuk ke email di <b>Profil agensi</b>. Bila alamat khusus itu ditolak layanan email, email tetap terkirim dari alamat platform dan tercatat di aktivitas lead.',
     ],
     'perhatian' => [
         'AI tidak pernah menyatakan pembayaran diterima dan tidak menulis rekening atau tautan akses sendiri. Lunas hanya lewat tombol <b>Pembayaran diterima</b> setelah dana dicek.',

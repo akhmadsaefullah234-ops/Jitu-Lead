@@ -7,6 +7,7 @@ use App\Billing\PlanLimits;
 use App\Digital\DigitalAccesses;
 use App\Enums\Role;
 use App\Enums\StageType;
+use App\Mail\AgencyMailer;
 use App\Mail\DigitalAccessReady;
 use App\Mail\PaymentProofReceived;
 use App\Models\DigitalAccess;
@@ -208,8 +209,8 @@ class DigitalStageAutomation
         }
 
         try {
-            Mail::to($lead->email)->send(new DigitalAccessReady($this->current->get() ?? $lead->tenant, $lead, DigitalAccesses::url($access),
-                max(1, (int) ceil(now()->diffInDays($access->expires_at))), (int) $access->max_downloads));
+            AgencyMailer::send($lead->email, new DigitalAccessReady($this->current->get() ?? $lead->tenant, $lead, DigitalAccesses::url($access),
+                max(1, (int) ceil(now()->diffInDays($access->expires_at))), (int) $access->max_downloads), $lead);
         } catch (Throwable $e) {
             report($e);
             $lead->activities()->create(['type' => 'access_not_sent', 'body' => 'Tautan akses gagal dikirim ke email pembeli.', 'meta' => ['digital_access_id' => $access->getKey()]]);
@@ -295,7 +296,7 @@ class DigitalStageAutomation
 
         if (filter_var((string) $lead->email, FILTER_VALIDATE_EMAIL)) {
             try {
-                Mail::to($lead->email)->send(new DigitalAccessReady($this->current->get(), $lead, $link, max(1, (int) ceil(now()->diffInDays($access->expires_at)))));
+                AgencyMailer::send($lead->email, new DigitalAccessReady($this->current->get(), $lead, $link, max(1, (int) ceil(now()->diffInDays($access->expires_at)))), $lead);
                 $lead->activities()->create(['type' => 'access_sent', 'body' => 'Tautan akses dikirim ke email pembeli.']);
             } catch (Throwable $e) {
                 report($e);

@@ -5,6 +5,7 @@ namespace App\Payments;
 use App\Actions\SendWhatsAppMessage;
 use App\Ai\PropertyClientFacts;
 use App\Enums\MessageStatus;
+use App\Mail\AgencyMailer;
 use App\Mail\DigitalPaymentInstructions;
 use App\Models\Lead;
 use App\Models\PaymentAccount;
@@ -16,7 +17,6 @@ use App\WhatsApp\RouteSelector;
 use App\WhatsApp\WhatsAppException;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Mail;
 use Throwable;
 
 /**
@@ -163,8 +163,8 @@ TXT;
         }
 
         try {
-            Mail::to($lead->email)->send(new DigitalPaymentInstructions($tenant, $lead, (string) ($product ?: 'produk'), $amount, $code,
-                $due !== null ? self::when($due, $tenant) : null, $accounts->map(fn (PaymentAccount $a) => $a->line())->values()->all()));
+            AgencyMailer::send($lead->email, new DigitalPaymentInstructions($tenant, $lead, (string) ($product ?: 'produk'), $amount, $code,
+                $due !== null ? self::when($due, $tenant) : null, $accounts->map(fn (PaymentAccount $a) => $a->line())->values()->all()), $lead);
         } catch (Throwable $e) {
             // Only the class: the message would carry the account numbers.
             report(new \RuntimeException('Email instruksi bayar gagal untuk lead '.$lead->getKey().': '.$e::class));

@@ -5,6 +5,7 @@ namespace App\Filament\Admin\Resources\Tenants;
 use App\Billing\Subscriptions;
 use App\Enums\Role;
 use App\Filament\Admin\Resources\Tenants\Pages\ListTenants;
+use App\Mail\AgencySenderAdmin;
 use App\Models\Lead;
 use App\Models\Subscription;
 use App\Models\Tenant;
@@ -108,6 +109,7 @@ class TenantResource extends Resource
                             Notification::make()->title('Add-on diperbarui')->success()->send();
                         }),
                     StoreAdmin::action(),
+                    AgencySenderAdmin::action(),
                     Action::make('suspend')->label('Tangguhkan')->icon(Heroicon::OutlinedNoSymbol)->color('danger')
                         ->visible(fn (Tenant $t) => $t->status !== 'suspended')
                         ->requiresConfirmation()->modalDescription('Pengguna agensi ini tidak bisa masuk, dan halaman publik serta formulirnya berhenti menerima lead, sampai diaktifkan kembali. Data tidak dihapus.')

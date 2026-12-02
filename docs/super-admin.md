@@ -16,7 +16,7 @@ Satu-satunya cara menjadikan super admin adalah perintah ini (tidak ada tombol d
 ## Isi panel
 
 - **Dasbor**: jumlah agensi, uji coba berjalan dan yang sudah habis, langganan aktif, jatuh tempo/hanya-baca, perkiraan pendapatan per bulan (paket aktif, tanpa add-on), permintaan paket yang menunggu, chat yang belum dibalas, grafik pendaftar 30 hari, dan daftar uji coba yang segera/baru berakhir.
-- **Agensi**: semua agensi dengan status paket, pengguna, jumlah lead. Aksi per agensi: aktifkan paket, perpanjang uji coba, tambah add-on, tangguhkan / aktifkan kembali. Agensi yang ditangguhkan tidak bisa masuk dan formulir/halaman publiknya berhenti menerima lead; data tidak dihapus.
+- **Agensi**: semua agensi dengan status paket, pengguna, jumlah lead. Aksi per agensi: aktifkan paket, perpanjang uji coba, tambah add-on, toko online (agensi retail), **email pengirim** (nama dan alamat pengirim email ke pembeli agensi, mis. `halo@velvetnight.jitulead.com`, dengan tombol **Kirim email uji**; langkah Resend dan DNS di [agency-sender.md](agency-sender.md)), tangguhkan / aktifkan kembali. Agensi yang ditangguhkan tidak bisa masuk dan formulir/halaman publiknya berhenti menerima lead; data tidak dihapus.
 - **Permintaan paket**: permintaan dari popup/halaman Langganan. Setelah transfer masuk, klik Setujui; paket langsung aktif.
 - **Chat support**: kotak masuk pesan pengguna. Buka, balas, tandai selesai. Pesan baru menandai chat sebagai "baru" sampai dibuka.
 - **Kode undangan**: buat dan hapus kode (hanya dipakai bila `REGISTRATION_MODE=invite`).

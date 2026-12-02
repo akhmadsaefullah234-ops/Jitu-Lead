@@ -4,6 +4,7 @@ namespace App\Mail;
 
 use App\Agency\AgencyProfile;
 use App\Mail\Concerns\FromAgency;
+use App\Mail\Contracts\ForAgencyBuyer;
 use App\Models\Lead;
 use App\Models\Tenant;
 use App\Shipping\ShippingQuote;
@@ -16,7 +17,7 @@ use Illuminate\Mail\Mailables\Envelope;
  * product, the amount with its unique code, the agency's active accounts, the deadline and how to send the proof.
  * The account numbers are only here and in the WhatsApp message, never in a log or the lead's activity.
  */
-class DigitalPaymentInstructions extends Mailable
+class DigitalPaymentInstructions extends Mailable implements ForAgencyBuyer
 {
     use FromAgency;
 
