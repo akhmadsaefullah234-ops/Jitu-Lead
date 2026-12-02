@@ -121,12 +121,13 @@ class IndustryTemplate
             in_array(mb_strtolower($name), $sources, true) ?: $tenant->leadSources()->create(['name' => $name, 'type' => $type]);
         }
 
-        foreach ($industry->config('follow_ups') as [$name, $stageName, $days, $body]) {
+        foreach ($industry->config('follow_ups') as $row) {
+            [$name, $stageName, $days, $body] = $row;
             $stageId = $tenant->stages()->where('name', $stageName)->value('id');
 
             if (! $tenant->followUpRules()->where('name', $name)->where('stage_id', $stageId)->exists()) {
-                // Switched off until the agency has checked the wording
-                $tenant->followUpRules()->create(['name' => $name, 'stage_id' => $stageId, 'delay_days' => $days, 'body' => $body, 'active' => false]);
+                // Switched off until the agency has checked the wording, unless the template switches it on (5th value)
+                $tenant->followUpRules()->create(['name' => $name, 'stage_id' => $stageId, 'delay_days' => $days, 'body' => $body, 'active' => (bool) ($row[4] ?? false)]);
             }
         }
     }

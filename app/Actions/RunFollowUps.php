@@ -3,6 +3,7 @@
 namespace App\Actions;
 
 use App\Ai\CodCheck;
+use App\Automation\DigitalStages;
 use App\Automation\RetailStages;
 use App\Billing\PlanLimits;
 use App\Enums\MessageStatus;
@@ -11,12 +12,14 @@ use App\FollowUps\AskProduct;
 use App\FollowUps\GeneralFollowUps;
 use App\FollowUps\PropertyFollowUps;
 use App\FollowUps\SurveyReminder;
+use App\Mail\DigitalPaymentReminder;
 use App\Models\FollowUpLog;
 use App\Models\FollowUpRule;
 use App\Models\Lead;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Models\WaConversation;
+use App\Payments\PaymentInstructions;
 use App\Support\CurrentTenant;
 use App\WhatsApp\RouteKind;
 use App\WhatsApp\RouteSelector;
@@ -25,6 +28,8 @@ use App\WhatsApp\WhatsAppException;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Mail;
+use Throwable;
 
 /**
  * Sends the automatic follow-ups that have come due for one agency.
@@ -205,12 +210,26 @@ class RunFollowUps
         }
 
         $decision = $this->routes->decide($conversation);
+        $byEmail = $this->paymentReminderByEmail($tenant, $rule, $lead);
+
+        if ($byEmail && $lead->payment_proof_at !== null) {
+            return $this->log($rule, $lead, 'skipped', 'Bukti transfer sudah masuk');
+        }
+
+        $actor = $this->actorFor($tenant, $lead);
+
+        // A digital buyer waiting to pay also gets the reminder by email, alone while WhatsApp cannot send.
+        if ($byEmail && $actor !== null && (! $decision->canSend() || $decision->kind === RouteKind::PaidTemplate)) {
+            $text = $this->renderer->render($rule->body, $lead, $actor, $tenant->name)['text'];
+
+            return $this->mailReminder($tenant, $lead, $text)
+                ? $this->log($rule, $lead, 'sent', $rule->name.' (email; WhatsApp tidak tersedia)')
+                : $this->log($rule, $lead, 'failed', 'Email pengingat gagal; WhatsApp tidak tersedia');
+        }
 
         if (! $decision->canSend() || $decision->kind === RouteKind::PaidTemplate) {
             return null;
         }
-
-        $actor = $this->actorFor($tenant, $lead);
 
         if ($actor === null) {
             return null;
@@ -226,11 +245,39 @@ class RunFollowUps
         $text = $this->renderer->render($rule->body, $lead, $actor, $tenant->name)['text'].($check !== null ? "\n\n".CodCheck::REMINDER : '');
         $message = $this->send->from('follow_up')($conversation, $actor, $text);
 
+        $mailed = $byEmail && $this->mailReminder($tenant, $lead, $text);
+
         if ($message->status === MessageStatus::Failed) {
-            return $this->log($rule, $lead, 'failed', (string) $message->error);
+            return $mailed ? $this->log($rule, $lead, 'sent', $rule->name.' (email; WhatsApp gagal: '.$message->error.')')
+                : $this->log($rule, $lead, 'failed', (string) $message->error);
         }
 
-        return $this->log($rule, $lead, 'sent', $rule->name.$this->attach($rule, $conversation, $actor), $listed);
+        return $this->log($rule, $lead, 'sent', $rule->name.($mailed ? ' + email' : '').$this->attach($rule, $conversation, $actor), $listed);
+    }
+
+    /**
+     * A digital agency's follow-up in "Menunggu pembayaran" (the template's "Pengingat bayar H+1") for an unpaid
+     * buyer with an email: it goes by email too (App\Mail\DigitalPaymentReminder).
+     */
+    private function paymentReminderByEmail(Tenant $tenant, FollowUpRule $rule, Lead $lead): bool
+    {
+        return $tenant->industry()->key === 'digital' && $rule->stage_id !== null && $lead->paid_at === null
+            && filter_var((string) $lead->email, FILTER_VALIDATE_EMAIL)
+            && (int) (new DigitalStages)->stage(DigitalStages::PAYMENT)?->getKey() === (int) $rule->stage_id;
+    }
+
+    private function mailReminder(Tenant $tenant, Lead $lead, string $text): bool
+    {
+        try {
+            Mail::to($lead->email)->send(new DigitalPaymentReminder($tenant, $lead, $text,
+                $lead->payment_due_at !== null ? PaymentInstructions::when($lead->payment_due_at, $tenant) : null));
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
+
+        return true;
     }
 
     /**

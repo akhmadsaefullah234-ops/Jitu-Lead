@@ -4,6 +4,7 @@ namespace App\Actions;
 
 use App\Ai\DigitalTools;
 use App\Automation\DigitalStageAutomation;
+use App\Automation\DigitalStages;
 use App\Models\Lead;
 use App\Models\User;
 use App\Payments\DigitalCheckout;
@@ -23,9 +24,10 @@ class RecordPurchase
 
     /**
      * @param  array{items?: list<array>, status?: ?string, nama?: ?string, email?: ?string, perangkat?: ?string}  $purchase
+     * @param  bool  $email  the transfer instructions also go to the buyer's email (the digital purchase form)
      * @return array{status: string, pesan: string, total?: ?int, tahap?: ?string}
      */
-    public function __invoke(Lead $lead, array $purchase, User $actor, string $by = 'agen'): array
+    public function __invoke(Lead $lead, array $purchase, User $actor, string $by = 'agen', bool $email = false): array
     {
         $priced = DigitalTools::price((array) ($purchase['items'] ?? []));
 
@@ -37,14 +39,16 @@ class RecordPurchase
         $lines = $priced['lines'];
         $total = $priced['total'];
         $summary = collect($lines)->map(fn ($l) => $l['name'].' x'.$l['quantity'])->implode(', ');
-        $email = filled($purchase['email'] ?? null) && filter_var(trim((string) $purchase['email']), FILTER_VALIDATE_EMAIL) ? trim((string) $purchase['email']) : null;
+        $buyerEmail = filled($purchase['email'] ?? null) && filter_var(trim((string) $purchase['email']), FILTER_VALIDATE_EMAIL) ? trim((string) $purchase['email']) : null;
+        // The same purchase confirmed again (the AI after the form, or a second confirmation): no second instruction.
+        $sentBefore = $confirmed && self::instructionSent($lead, $total);
 
-        $stage = DB::transaction(function () use ($lead, $purchase, $lines, $total, $summary, $email, $confirmed, $actor, $by) {
+        $stage = DB::transaction(function () use ($lead, $purchase, $lines, $total, $summary, $buyerEmail, $confirmed, $actor, $by) {
             $lead->paymentFromChat = true;
             $lead->fill(array_filter([
                 'name' => filled($purchase['nama'] ?? null) ? trim((string) $purchase['nama']) : null,
                 // An email already on the lead is kept: only an empty one is filled from the chat.
-                'email' => blank($lead->email) ? $email : null,
+                'email' => blank($lead->email) ? $buyerEmail : null,
                 'device' => filled($purchase['perangkat'] ?? null) ? mb_substr(trim((string) $purchase['perangkat']), 0, 60) : null,
             ]) + [
                 'property_id' => $lines[0]['product_id'],
@@ -73,7 +77,8 @@ class RecordPurchase
         $gateway = $confirmed && $total !== null && $lead->paid_at === null && DigitalCheckout::applies($lead->tenant);
         $instruction = match (true) {
             $gateway => app(DigitalCheckout::class)->start($lead->refresh(), $total, $actor),
-            $confirmed && $total !== null && $lead->paid_at === null && PaymentInstructions::applies($lead->tenant) => app(PaymentInstructions::class)->send($lead, $total, $actor),
+            $sentBefore => ['status' => 'sudah_dikirim', 'nominal' => (int) $lead->payment_amount, 'kode_unik' => $lead->payment_unique_code],
+            $confirmed && $total !== null && $lead->paid_at === null && PaymentInstructions::applies($lead->tenant) => app(PaymentInstructions::class)->send($lead, $total, $actor, $email),
             default => null,
         };
 
@@ -88,5 +93,18 @@ class RecordPurchase
             'kode_unik' => $instruction['kode_unik'] ?? null,
             'tautan_bayar' => $gateway && isset($instruction['url']) ? 'dikirim_sistem' : null,
         ], fn ($v) => $v !== null);
+    }
+
+    /**
+     * The system already sent the transfer instructions for this same total, the lead is unpaid and still waiting for
+     * the payment: confirming the purchase again sends nothing new.
+     */
+    public static function instructionSent(Lead $lead, ?int $total): bool
+    {
+        $lead->loadMissing('stage');
+
+        return $total !== null && $lead->paid_at === null && $lead->payment_instruction_sent_at !== null && $lead->payment_amount !== null
+            && (int) $lead->payment_amount - (int) $lead->payment_unique_code === $total
+            && (new DigitalStages)->is($lead->stage, DigitalStages::PAYMENT);
     }
 }

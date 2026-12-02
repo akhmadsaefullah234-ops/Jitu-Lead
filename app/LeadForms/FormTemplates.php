@@ -18,6 +18,12 @@ class FormTemplates
     public const ORDER_DIGITAL = 'order_digital';
 
     /**
+     * "Pembelian produk digital": for a digital agency paid by manual transfer (no Pembayaran otomatis), sending it
+     * records the purchase and sends the transfer instructions by email and WhatsApp (App\Digital\FormPurchase).
+     */
+    public const DIGITAL_PURCHASE = 'pembelian_digital';
+
+    /**
      * The templates an agency of this industry can start from (null: all). Templates without an industry are for everyone,
      * except the industries a template names under "except" (a digital-product agency never asks for a shipping address).
      *
@@ -154,13 +160,13 @@ class FormTemplates
                 'after' => ['type' => 'whatsapp', 'wa_target' => 'rotate',
                     'wa_message' => "Halo admin, saya {nama} mau order {produk}:\nVarian: {varian}\nJumlah: {jumlah}\nPembayaran: {pembayaran}\nAlamat: {alamat}\nCatatan: {catatan}\nMohon info total dan ongkirnya."],
             ],
-            'pembelian_digital' => [
+            self::DIGITAL_PURCHASE => [
                 'industry' => 'digital',
-                'name' => 'Pembelian produk digital', 'description' => 'Produk, email untuk pengiriman akses, dan perangkat. Tanpa alamat atau ongkir, lalu langsung lanjut chat WhatsApp admin.',
-                'design' => ['title' => 'Beli sekarang', 'description' => 'Isi data singkat ini. Setelah dikirim, Anda langsung tersambung ke WhatsApp admin untuk total dan cara bayar.'],
+                'name' => 'Pembelian produk digital', 'description' => 'Produk, email untuk pengiriman akses, dan perangkat. Tanpa alamat atau ongkir. Dengan transfer manual, instruksi bayar dikirim otomatis ke email dan WhatsApp pembeli.',
+                'design' => ['title' => 'Beli sekarang', 'description' => 'Isi data singkat ini. Setelah dikirim, total dan cara bayar dikirim ke email dan WhatsApp Anda. Akses produk dikirim setelah pembayaran dicek admin.'],
                 'fields' => [
                     $name, $phone,
-                    self::f('email', 'email', 'Email untuk akses', ['maps_to' => 'email', 'placeholder' => 'nama@email.com']),
+                    self::f('email', 'email', 'Email untuk akses', ['required' => true, 'maps_to' => 'email', 'placeholder' => 'nama@email.com']),
                     self::f('produk', 'select', 'Produk', ['required' => true, 'options' => ['Produk A', 'Produk B'], 'maps_to' => 'product']),
                     self::f('perangkat', 'radio', 'Perangkat', ['options' => ['Android', 'iPhone', 'Windows', 'Mac'], 'maps_to' => 'custom']),
                     self::f('catatan', 'textarea', 'Catatan (opsional)', ['maps_to' => 'note']),

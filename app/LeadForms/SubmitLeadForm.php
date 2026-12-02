@@ -5,6 +5,7 @@ namespace App\LeadForms;
 use App\Actions\RegisterLead;
 use App\Automation\StageAutomation;
 use App\Catalog\ProductMatcher;
+use App\Digital\FormPurchase;
 use App\Jobs\SendConversionEvents;
 use App\LandingPages\AbTest;
 use App\LandingPages\Buttons;
@@ -84,6 +85,7 @@ class SubmitLeadForm
             PipelineConversions::rememberBrowserIds($lead, $data);
         }
         $this->orderIn($lead, $result);
+        $this->digitalPurchase($tenant, $form, $lead);
 
         if ($created) {
             try {
@@ -290,6 +292,20 @@ Alamat belum diisi.',
             if ($automation->applies()) {
                 $automation->orderDrafted($lead);
             }
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /** "Pembelian produk digital" paid by manual transfer: the purchase and its instructions, without waiting for a chat. */
+    private function digitalPurchase(Tenant $tenant, LeadForm $form, Lead $lead): void
+    {
+        if (! FormPurchase::applies($tenant, $form)) {
+            return;
+        }
+
+        try {
+            app(FormPurchase::class)($lead);
         } catch (Throwable $e) {
             report($e);
         }

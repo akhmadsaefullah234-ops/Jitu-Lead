@@ -5,6 +5,7 @@ namespace App\Payments;
 use App\Actions\SendWhatsAppMessage;
 use App\Ai\PropertyClientFacts;
 use App\Enums\MessageStatus;
+use App\Mail\DigitalPaymentInstructions;
 use App\Models\Lead;
 use App\Models\PaymentAccount;
 use App\Models\Tenant;
@@ -15,6 +16,7 @@ use App\WhatsApp\RouteSelector;
 use App\WhatsApp\WhatsAppException;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Mail;
 use Throwable;
 
 /**
@@ -48,12 +50,28 @@ class PaymentInstructions
     }
 
     /**
+     * Template bawaan untuk agensi produk digital (dipakai bila template tenant masih bawaan toko): menyebut produk
+     * dan bahwa akses dikirim setelah admin mengecek, bukan "dikemas".
+     */
+    public const DIGITAL_TEMPLATE = <<<'TXT'
+Terima kasih kak {nama}, pembelian {produk} sudah kami catat 🙏
+Total transfer: *{total}*
+3 digit terakhir ({kode_unik}) adalah kode unik. Mohon transfer tepat sampai 3 digit terakhir agar mudah kami cek.
+Silakan transfer ke:
+{rekening}
+Mohon transfer sebelum {batas_bayar}.
+Setelah transfer, balas chat ini dengan foto bukti transfernya ya kak. Admin kami mengecek dulu, lalu akses produk dikirim ke WhatsApp dan email Anda.
+TXT;
+
+    /**
      * Menyusun, menyimpan (kode unik, nominal, batas bayar) dan mengirim instruksi bayar untuk pesanan transfer.
      *
      * @param  int  $total  total pesanan (produk + ongkir) yang dihitung ulang oleh sistem
+     * @param  bool  $email  juga ke email pembeli (formulir produk digital, App\Digital\FormPurchase); WhatsApp yang
+     *                       tidak bisa dikirim tidak menghentikan email
      * @return array{status: string, pesan: string, nominal?: int, kode_unik?: int}
      */
-    public function send(Lead $lead, int $total, User $actor): array
+    public function send(Lead $lead, int $total, User $actor, bool $email = false): array
     {
         $tenant = $lead->tenant;
         $settings = PaymentSettings::of($tenant);
@@ -73,22 +91,39 @@ class PaymentInstructions
             'payment_due_at' => $due,
         ])->save();
 
-        $text = self::render($settings->template(), [
+        $digital = $tenant->industry()->key === 'digital';
+        $template = $settings->template();
+        $template = $digital && trim($template) === trim(PaymentSettings::DEFAULT_TEMPLATE) ? self::DIGITAL_TEMPLATE : $template;
+        $product = $digital ? self::productName($lead) : null;
+
+        $text = self::render($template, [
             'total' => $amount,
             'rekening' => $accounts,
             'kode_unik' => $code,
             'batas_bayar' => $due,
             'nama' => $lead->name,
-        ], $tenant);
+        ] + ($digital ? ['produk' => $product] : []), $tenant);
 
         $summary = 'nominal '.ShippingQuote::rupiah($amount).($code !== null ? ' (termasuk kode unik '.$code.')' : '')
             .($due !== null ? ', batas bayar '.self::when($due, $tenant) : '');
 
         $why = $this->deliver($lead, $actor, $text);
+        $mailed = $email && $this->mail($lead, $tenant, $product, $amount, $code, $due, $accounts);
+
+        if ($mailed) {
+            // Email sampai; WhatsApp menyusul setelah nomor tersambung (alasannya dicatat). Rekening tidak ditulis di sini.
+            $lead->forceFill(['payment_instruction_sent_at' => now()])->save();
+            $lead->activities()->create(['type' => 'payment_instruction', 'body' => 'Instruksi bayar transfer dikirim sistem ke email pembeli'
+                .($why === null ? ' dan WhatsApp' : '; WhatsApp tidak terkirim ('.self::whatsappWhy($why).')').': '.$summary.', '.$accounts->count().' rekening.',
+                'meta' => ['nominal' => $amount, 'kode_unik' => $code, 'rekening' => $accounts->count(), 'terkirim' => true, 'email' => true, 'whatsapp' => $why === null]]);
+
+            return ['status' => 'terkirim', 'pesan' => 'Instruksi bayar dikirim sistem.', 'nominal' => $amount] + array_filter(['kode_unik' => $code]);
+        }
 
         if ($why !== null) {
             // Agen yang melanjutkan: nominal dan kode unik sudah tersimpan di lead. Rekening tidak ditulis di sini.
-            $lead->activities()->create(['type' => 'payment_instruction', 'body' => 'Instruksi bayar transfer tidak terkirim otomatis ('.$why.'): '.$summary.'. Kirim manual dari Inbox.',
+            $lead->activities()->create(['type' => 'payment_instruction', 'body' => 'Instruksi bayar transfer tidak terkirim otomatis ('.$why.')'
+                .($email ? (filter_var((string) $lead->email, FILTER_VALIDATE_EMAIL) ? ', email juga gagal' : ', pembeli tanpa email') : '').': '.$summary.'. Kirim manual dari Inbox.',
                 'meta' => ['nominal' => $amount, 'kode_unik' => $code, 'terkirim' => false]]);
 
             return ['status' => 'tidak_terkirim', 'pesan' => $why, 'nominal' => $amount] + array_filter(['kode_unik' => $code]);
@@ -99,6 +134,45 @@ class PaymentInstructions
             'meta' => ['nominal' => $amount, 'kode_unik' => $code, 'rekening' => $accounts->count(), 'terkirim' => true]]);
 
         return ['status' => 'terkirim', 'pesan' => 'Instruksi bayar dikirim sistem.', 'nominal' => $amount] + array_filter(['kode_unik' => $code]);
+    }
+
+    /** "WhatsApp tidak tersedia: ..." when the agency has no number that can send (yet); else the reason as it is. */
+    public static function whatsappWhy(string $why): string
+    {
+        return in_array($why, ['lead belum punya nomor WhatsApp', 'jendela chat gratis sudah tutup', 'pengiriman gagal'], true) ? $why
+            : 'WhatsApp tidak tersedia: '.rtrim($why, '.');
+    }
+
+    /** The lead's products as one line ("Ludo Pasutri", "E-book x2"), from the recorded items, else the product. */
+    public static function productName(Lead $lead): ?string
+    {
+        $items = collect((array) $lead->order_items)->filter(fn ($i) => filled($i['name'] ?? null));
+
+        if ($items->isNotEmpty()) {
+            return $items->map(fn ($i) => $i['name'].((int) ($i['quantity'] ?? 1) > 1 ? ' x'.(int) $i['quantity'] : ''))->implode(', ');
+        }
+
+        return $lead->property?->name;
+    }
+
+    /** The same instructions by email (App\Mail\DigitalPaymentInstructions). False when there is no address or it failed. */
+    private function mail(Lead $lead, Tenant $tenant, ?string $product, int $amount, ?int $code, ?CarbonInterface $due, Collection $accounts): bool
+    {
+        if (! filter_var((string) $lead->email, FILTER_VALIDATE_EMAIL)) {
+            return false;
+        }
+
+        try {
+            Mail::to($lead->email)->send(new DigitalPaymentInstructions($tenant, $lead, (string) ($product ?: 'produk'), $amount, $code,
+                $due !== null ? self::when($due, $tenant) : null, $accounts->map(fn (PaymentAccount $a) => $a->line())->values()->all()));
+        } catch (Throwable $e) {
+            // Only the class: the message would carry the account numbers.
+            report(new \RuntimeException('Email instruksi bayar gagal untuk lead '.$lead->getKey().': '.$e::class));
+
+            return false;
+        }
+
+        return true;
     }
 
     /** Null bila terkirim, else alasannya. Dipakai juga untuk tautan bayar dan akses produk digital (App\Payments\DigitalCheckout). */
@@ -153,7 +227,7 @@ class PaymentInstructions
      * Mengisi template. Baris yang memuat {kode_unik} atau {batas_bayar} dibuang bila nilainya kosong (kode unik mati,
      * batas waktu tidak diatur), jadi satu template berlaku untuk semua pilihan.
      *
-     * @param  array{total: int, rekening: Collection<int, PaymentAccount>|list<PaymentAccount>, kode_unik: ?int, batas_bayar: ?CarbonInterface, nama: ?string}  $data
+     * @param  array{total: int, rekening: Collection<int, PaymentAccount>|list<PaymentAccount>, kode_unik: ?int, batas_bayar: ?CarbonInterface, nama: ?string, produk?: ?string}  $data
      */
     public static function render(string $template, array $data, Tenant $tenant): string
     {
@@ -167,6 +241,11 @@ class PaymentInstructions
             '{batas_bayar}' => $data['batas_bayar'] !== null ? self::when($data['batas_bayar'], $tenant) : '',
             '{nama}' => explode(' ', trim((string) $data['nama']))[0] ?? '',
         ];
+
+        // Only agencies of digital products pass a product (DIGITAL_TEMPLATE); a shop's template is left as it was.
+        if (array_key_exists('produk', $data)) {
+            $values['{produk}'] = trim((string) $data['produk']) ?: 'produk';
+        }
 
         $lines = [];
 

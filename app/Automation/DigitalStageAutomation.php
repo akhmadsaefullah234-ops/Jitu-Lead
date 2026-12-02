@@ -9,6 +9,7 @@ use App\Enums\Role;
 use App\Enums\StageType;
 use App\Mail\DigitalAccessReady;
 use App\Mail\PaymentProofReceived;
+use App\Models\DigitalAccess;
 use App\Models\DigitalPayment;
 use App\Models\Lead;
 use App\Models\LostReason;
@@ -63,6 +64,16 @@ class DigitalStageAutomation
     public function purchaseRecorded(Lead $lead): ?string
     {
         return $this->on('purchase_recorded') ? $this->forward($lead, DigitalStages::PAYMENT, 'pembeli konfirmasi pembelian') : null;
+    }
+
+    /** The purchase form sent again by a buyer in "Tidak jadi bayar": back to "Lead baru", like a new chat (rule reopen). */
+    public function reopenForPurchase(Lead $lead): void
+    {
+        $lead->loadMissing('stage');
+
+        if ($this->applies() && $this->stages()->is($lead->stage, DigitalStages::UNPAID)) {
+            $this->moveTo($lead, DigitalStages::NEW, 'pembeli yang tidak jadi bayar mengisi formulir pembelian lagi');
+        }
     }
 
     public function inbound(Lead $lead, WaMessage $message): void
@@ -120,16 +131,25 @@ class DigitalStageAutomation
 
     /**
      * "Pembayaran diterima": a person checked the money. The lead is marked paid and moves to "Lunas & akses
-     * terkirim"; a link typed here is kept on the lead. When the product has a file or a link, the buyer gets their
-     * own signed access link (App\Digital\DigitalAccesses), on WhatsApp when asked: the same flow as iPaymu.
+     * terkirim"; a link typed here is kept on the lead. When the product has a file or a link, the buyer's own signed
+     * access link (App\Digital\DigitalAccesses) is issued and sent by email and on WhatsApp, by default. A WhatsApp
+     * that cannot go out (no number, chat window closed, failed) never stops the email; the reason is in the activity.
+     * A lead already paid (the button pressed twice) gets nothing again.
      *
      * @return string what happened, for the person who pressed it
      */
-    public function paymentReceived(Lead $lead, User $actor, ?string $accessLink = null, bool $send = false): string
+    public function paymentReceived(Lead $lead, User $actor, ?string $accessLink = null, bool $send = true): string
     {
         $link = filled($accessLink) ? trim((string) $accessLink) : null;
 
         $moved = DB::transaction(function () use ($lead, $actor, $link) {
+            // Read again under a lock: a second press (or a second admin) finds it paid and stops here.
+            $fresh = Lead::query()->whereKey($lead->getKey())->lockForUpdate()->first();
+
+            if ($fresh === null || $fresh->paid_at !== null) {
+                return null;
+            }
+
             $lead->forceFill(array_filter(['access_link' => $link]) + ['paid_at' => now(), 'payment_proof_at' => null])->save();
             $lead->activities()->create(['user_id' => $actor->getKey(), 'type' => 'payment_received', 'body' => 'Pembayaran dikonfirmasi diterima oleh '.$actor->name]);
 
@@ -151,6 +171,10 @@ class DigitalStageAutomation
             return true;
         });
 
+        if ($moved === null) {
+            return 'Pembayaran lead ini sudah dicatat diterima sebelumnya; akses tidak dikirim lagi.';
+        }
+
         $note = $moved ? 'Pembayaran dicatat diterima dan lead pindah ke '.$this->stages()->stage(DigitalStages::PAID)?->name.'.' : 'Pembayaran dicatat diterima.';
 
         // The buyer's own signed link (App\Digital\DigitalAccesses), never the product's real link.
@@ -166,8 +190,37 @@ class DigitalStageAutomation
         }
 
         $why = app(DigitalAccesses::class)->sendNew($lead, $access, $actor);
+        $mailed = $this->mailAccess($lead, $access);
 
-        return $note.' '.($why === null ? 'Tautan akses dikirim ke pembeli lewat WhatsApp.' : "Tautan akses belum terkirim: {$why}. Kirim ulang dari lead.");
+        return $note.' '.match (true) {
+            $why === null && $mailed => 'Tautan akses dikirim ke pembeli lewat WhatsApp dan email.',
+            $why === null => 'Tautan akses dikirim ke pembeli lewat WhatsApp'.(filter_var((string) $lead->email, FILTER_VALIDATE_EMAIL) ? '; email gagal terkirim.' : ' (pembeli tanpa email).'),
+            $mailed => 'Tautan akses dikirim ke email pembeli; WhatsApp belum terkirim ('.PaymentInstructions::whatsappWhy($why).').',
+            default => "Tautan akses belum terkirim: {$why}. Kirim ulang dari lead.",
+        };
+    }
+
+    /** The access by email, in the agency's name, with the days and downloads left. True when it went out. */
+    private function mailAccess(Lead $lead, DigitalAccess $access): bool
+    {
+        if (! filter_var((string) $lead->email, FILTER_VALIDATE_EMAIL)) {
+            return false;
+        }
+
+        try {
+            Mail::to($lead->email)->send(new DigitalAccessReady($this->current->get() ?? $lead->tenant, $lead, DigitalAccesses::url($access),
+                max(1, (int) ceil(now()->diffInDays($access->expires_at))), (int) $access->max_downloads));
+        } catch (Throwable $e) {
+            report($e);
+            $lead->activities()->create(['type' => 'access_not_sent', 'body' => 'Tautan akses gagal dikirim ke email pembeli.', 'meta' => ['digital_access_id' => $access->getKey()]]);
+
+            return false;
+        }
+
+        $lead->activities()->create(['type' => 'access_sent', 'body' => 'Tautan akses khusus pembeli dikirim ke email pembeli (berlaku sampai '.DigitalAccesses::date($access->expires_at).', '.$access->max_downloads.' kali unduh).',
+            'meta' => ['digital_access_id' => $access->getKey()]]);
+
+        return true;
     }
 
     /**

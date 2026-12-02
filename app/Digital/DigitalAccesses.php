@@ -131,7 +131,7 @@ final class DigitalAccesses
         $why = $this->deliver($lead, $access, $actor, self::NEW_MESSAGE);
         $lead->activities()->create(['type' => $why === null ? 'access_sent' : 'access_not_sent',
             'body' => $why === null ? 'Tautan akses khusus pembeli dikirim lewat WhatsApp (berlaku sampai '.self::date($access->expires_at).', '.$access->max_downloads.' kali unduh).'
-                : "Tautan akses belum terkirim lewat WhatsApp ({$why}).", 'meta' => ['digital_access_id' => $access->getKey()]]);
+                : 'Tautan akses belum terkirim lewat WhatsApp ('.PaymentInstructions::whatsappWhy($why).').', 'meta' => ['digital_access_id' => $access->getKey()]]);
 
         return $why;
     }

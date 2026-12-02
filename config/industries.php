@@ -197,9 +197,10 @@ TXT,
                 ['WhatsApp', 'whatsapp'], ['Email', 'manual'], ['Referral', 'manual'],
             ],
             'follow_ups' => [
-                // Follow-ups count whole days (follow_up_rules.delay_days), so the payment reminder is the next day.
+                // Follow-ups count whole days (follow_up_rules.delay_days), so the payment reminder is the next day. It is the
+                // only one switched on from the start (5th value), and goes by email too (App\Actions\RunFollowUps).
                 ['Sapaan H+1', 'Lead baru', 1, 'Halo {nama}, saya {agen} dari {agensi} 😊 Kemarin Anda menanyakan {produk}. Ada yang ingin ditanyakan soal isi atau cara aksesnya?'],
-                ['Pengingat bayar H+1', 'Menunggu pembayaran', 1, 'Halo {nama}, pesanan {produk} Anda masih menunggu pembayaran. Begitu pembayaran kami terima, akses langsung kami kirim ya.'],
+                ['Pengingat bayar H+1', 'Menunggu pembayaran', 1, 'Halo {nama}, pesanan {produk} Anda masih menunggu pembayaran. Begitu pembayaran kami terima, akses langsung kami kirim ya.', true],
                 ['Onboarding H+1', 'Lunas & akses terkirim', 1, 'Halo {nama}, terima kasih sudah membeli {produk} 🙏 Apakah aksesnya sudah bisa dibuka? Kalau ada kendala, balas chat ini ya.'],
             ],
             'ai_instructions' => <<<'TXT'
