@@ -199,7 +199,7 @@
                         @if ($lead->auto_shipment_state === \App\Shipping\Shipments\AutoShipments::SCHEDULED)<span class="wa-print">{{ $this->cancelAutoShipmentAction }}</span>@endif
                         <span class="wa-chip-prod">{{ $this->productAction }}</span>
                         <span class="wa-more">
-                            <x-filament-actions::group :actions="[$this->paymentReceivedAction, $this->digitalPaymentReceivedAction, $this->digitalPaymentLinkAction, $this->digitalAccessResendAction, $this->createShipmentAction, $this->retryShipmentAction, $this->linkShipmentAction, $this->trackShipmentAction, $this->shipmentLabelAction, $this->cancelShipmentAction, $this->stopParcelFollowUpAction, $this->trackingAction, $this->shippingQuoteAction, $this->openLeadAction]"
+                            <x-filament-actions::group :actions="[$this->paymentReceivedAction, $this->digitalPaymentReceivedAction, $this->digitalProofRejectedAction, $this->digitalPaymentLinkAction, $this->digitalAccessResendAction, $this->createShipmentAction, $this->retryShipmentAction, $this->linkShipmentAction, $this->trackShipmentAction, $this->shipmentLabelAction, $this->cancelShipmentAction, $this->stopParcelFollowUpAction, $this->trackingAction, $this->shippingQuoteAction, $this->openLeadAction]"
                                 icon="heroicon-m-ellipsis-horizontal" label="Aksi lain" tooltip="Aksi lain" color="gray" :icon-button="true" dropdown-placement="bottom-end" />
                         </span>
                     </div>
@@ -220,7 +220,11 @@
                             <div class="wa-okline">{{ $ok['label'] }}@if ($ok['reason'])<span> · {{ $ok['reason'] }}</span>@endif</div>
                         @endif
                         @if ($lead->payment_proof_at && ! $lead->paid_at)
-                            <div><span class="wa-proof">Bukti transfer masuk, perlu dicek</span></div>
+                            <div><span class="wa-proof">Bukti transfer masuk, perlu dicek</span>
+                                @foreach (\App\Digital\PaymentProofs::waiting($lead) as $proof)
+                                    <a href="{{ route('payment.proof.file', $proof->id) }}" target="_blank" rel="noopener" style="margin-left:.4rem;font-size:.8rem;text-decoration:underline">Lihat bukti {{ $loop->iteration }}{{ $proof->isPdf() ? ' (PDF)' : '' }}</a>
+                                @endforeach
+                            </div>
                         @endif
                     </div>
                 </div>

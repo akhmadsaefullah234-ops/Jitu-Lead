@@ -460,6 +460,11 @@ class Inbox extends Page
         return DigitalPaymentAction::make(fn () => $this->current()?->lead)->size('sm');
     }
 
+    public function digitalProofRejectedAction(): Action
+    {
+        return DigitalPaymentAction::rejectProof(fn () => $this->current()?->lead)->size('sm');
+    }
+
     public function digitalPaymentLinkAction(): Action
     {
         return DigitalPaymentAction::sendLink(fn () => $this->current()?->lead)->size('sm');

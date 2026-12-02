@@ -142,3 +142,32 @@ For a digital agency **without** Pembayaran otomatis, a form made from the templ
 With iPaymu on, the form does nothing new (the `payment` after-submit flow applies). Retail and property are untouched.
 Emails go from `MAIL_FROM_ADDRESS`; an agency's own sending domain needs that domain verified (SPF/DKIM) with the mail
 provider first. No migration.
+
+## Transfer proof upload page (Prompt AK, December 2026)
+
+A buyer of the manual-transfer flow may have no WhatsApp number (a form with only name and email), so the instructions
+email (`DigitalPaymentInstructions`) and the reminder (`DigitalPaymentReminder`) carry an **Unggah bukti transfer**
+button first; the WhatsApp way is offered after it, and only when Profil agensi has a number.
+
+- `App\Digital\PaymentProofs`: one `payment_proof_links` row per purchase (lead) with a random 40-character token,
+  signed URL `/bukti/{token}` (`digital.proof`), valid until `payment_due_at` + 3 days (7 days + 3 without a deadline).
+  The signature is checked in `PaymentProofController`: wrong signature 403, expired 410 page, paid buyer sees
+  "Pembayaran sudah diterima" with the access page link.
+- Upload: one picture (JPG/PNG/WebP) or PDF, max 5 MB, optional note. The content is checked (`realType()`: finfo plus
+  `getimagesize` for pictures, `%PDF-` header for PDFs), so a renamed script or HTML is refused. Files go to the private
+  disk `proofs` (`storage/app/private/proof/{tenant}/{lead}/{random}.ext`), served only by
+  `PaymentProofFileController` (`/bukti-transfer/{id}`) to members of the agency who may view the lead.
+- Limits: 3 files waiting per purchase (rejected ones do not count), 9 in all; `throttle:proof-upload` 10 per hour per
+  link and 20 per hour per IP; a hidden honeypot field.
+- An upload calls `DigitalStageAutomation::proofUploaded()`: `payment_proof_at`, activity "Bukti transfer masuk lewat
+  halaman unggah, perlu dicek", push and `PaymentProofReceived` (uploaded variant, button to the lead page) to the
+  admins and the lead's owner, on the first proof only. It works whatever the WhatsApp picture rule says. It never
+  marks the lead paid and the AI never reads the files; **Pembayaran diterima** stays a person's press.
+- Lead page: section **Bukti transfer** (picture or PDF preview); Inbox shows "Lihat bukti" links when the buyer has
+  a chat. **Bukti belum sesuai** (`DigitalPaymentAction::rejectProof`) sets the waiting files aside, clears
+  `payment_proof_at` and emails `DigitalPaymentProofRejected` with the same page (extended by 3 days if the deadline
+  passed).
+- The payment reminder (follow-up in Menunggu pembayaran) now also reaches a digital buyer with an email and no phone,
+  by email alone.
+
+Migration `2026_12_15_000100_create_payment_proofs` adds the two tables only. Retail, property and iPaymu are unchanged.

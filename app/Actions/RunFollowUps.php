@@ -6,6 +6,7 @@ use App\Ai\CodCheck;
 use App\Automation\DigitalStages;
 use App\Automation\RetailStages;
 use App\Billing\PlanLimits;
+use App\Digital\PaymentProofs;
 use App\Enums\MessageStatus;
 use App\Enums\Role;
 use App\FollowUps\AskProduct;
@@ -132,9 +133,13 @@ class RunFollowUps
         $anchor = 'coalesce(leads.stage_entered_at, leads.created_at)';
         $now = now();
 
+        // A digital buyer waiting to pay may have only an email (Prompt AK): the payment reminder still goes, by email.
+        $emailOnly = ($tenant = app(CurrentTenant::class)->get()) !== null && $tenant->industry()->key === 'digital' && $rule->stage_id !== null
+            && (int) (new DigitalStages)->stage(DigitalStages::PAYMENT)?->getKey() === (int) $rule->stage_id;
+
         return Lead::query()
             ->open()
-            ->whereNotNull('phone')
+            ->where(fn (Builder $q) => $q->whereNotNull('phone')->when($emailOnly, fn (Builder $q) => $q->orWhere(fn (Builder $q) => $q->whereNotNull('email')->whereNull('paid_at'))))
             ->when($rule->stage_id, fn (Builder $q) => $q->where('stage_id', $rule->stage_id))
             // "Tanya produk": once per lead, only while it has no product.
             ->when($rule->kind === AskProduct::KIND, fn (Builder $q) => $q->whereNull('property_id')
@@ -180,6 +185,10 @@ class RunFollowUps
     /** @return 'sent'|'failed'|'skipped'|null Null means the lead stays queued for a later run. */
     private function handle(Tenant $tenant, FollowUpRule $rule, Lead $lead): ?string
     {
+        if (blank($lead->phone)) {
+            return $this->emailOnly($tenant, $rule, $lead);
+        }
+
         $conversation = WaConversation::query()->firstOrCreate(['lead_id' => $lead->getKey()], ['phone' => $lead->phone]);
 
         $reminds = $rule->kind === SurveyReminder::KIND;
@@ -266,11 +275,33 @@ class RunFollowUps
             && (int) (new DigitalStages)->stage(DigitalStages::PAYMENT)?->getKey() === (int) $rule->stage_id;
     }
 
+    /** A digital buyer without a WhatsApp number (Prompt AK): the payment reminder by email alone. */
+    private function emailOnly(Tenant $tenant, FollowUpRule $rule, Lead $lead): ?string
+    {
+        if (! $this->paymentReminderByEmail($tenant, $rule, $lead)) {
+            return null;
+        }
+
+        if ($lead->payment_proof_at !== null) {
+            return $this->log($rule, $lead, 'skipped', 'Bukti transfer sudah masuk');
+        }
+
+        if (($actor = $this->actorFor($tenant, $lead)) === null) {
+            return null;
+        }
+
+        $text = $this->renderer->render($rule->body, $lead, $actor, $tenant->name)['text'];
+
+        return $this->mailReminder($tenant, $lead, $text)
+            ? $this->log($rule, $lead, 'sent', $rule->name.' (email; pembeli tanpa nomor WhatsApp)')
+            : $this->log($rule, $lead, 'failed', 'Email pengingat gagal; pembeli tanpa nomor WhatsApp');
+    }
+
     private function mailReminder(Tenant $tenant, Lead $lead, string $text): bool
     {
         try {
             AgencyMailer::send($lead->email, new DigitalPaymentReminder($tenant, $lead, $text,
-                $lead->payment_due_at !== null ? PaymentInstructions::when($lead->payment_due_at, $tenant) : null), $lead);
+                $lead->payment_due_at !== null ? PaymentInstructions::when($lead->payment_due_at, $tenant) : null, app(PaymentProofs::class)->urlFor($lead)), $lead);
         } catch (Throwable $e) {
             report($e);
 

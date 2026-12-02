@@ -4,6 +4,7 @@ namespace App\Payments;
 
 use App\Actions\SendWhatsAppMessage;
 use App\Ai\PropertyClientFacts;
+use App\Digital\PaymentProofs;
 use App\Enums\MessageStatus;
 use App\Mail\AgencyMailer;
 use App\Mail\DigitalPaymentInstructions;
@@ -164,7 +165,8 @@ TXT;
 
         try {
             AgencyMailer::send($lead->email, new DigitalPaymentInstructions($tenant, $lead, (string) ($product ?: 'produk'), $amount, $code,
-                $due !== null ? self::when($due, $tenant) : null, $accounts->map(fn (PaymentAccount $a) => $a->line())->values()->all()), $lead);
+                $due !== null ? self::when($due, $tenant) : null, $accounts->map(fn (PaymentAccount $a) => $a->line())->values()->all(),
+                app(PaymentProofs::class)->urlFor($lead)), $lead);
         } catch (Throwable $e) {
             // Only the class: the message would carry the account numbers.
             report(new \RuntimeException('Email instruksi bayar gagal untuk lead '.$lead->getKey().': '.$e::class));

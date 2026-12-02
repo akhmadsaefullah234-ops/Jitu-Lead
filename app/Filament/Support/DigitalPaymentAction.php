@@ -4,6 +4,7 @@ namespace App\Filament\Support;
 
 use App\Automation\DigitalStageAutomation;
 use App\Digital\DigitalAccesses;
+use App\Digital\PaymentProofs;
 use App\Models\Lead;
 use App\Payments\DigitalCheckout;
 use App\Shipping\ShippingQuote;
@@ -41,6 +42,26 @@ final class DigitalPaymentAction
                 $note = app(DigitalStageAutomation::class)->paymentReceived($lead(), auth()->user(), $data['access_link'] ?? null);
                 $after && $after();
                 Notification::make()->title('Pembayaran dicatat diterima')->body($note)->success()->send();
+            });
+    }
+
+    /**
+     * "Bukti belum sesuai" (Prompt AK): the proofs uploaded on the buyer's page are set aside and the buyer is asked by
+     * email to upload again on the same page (App\Digital\PaymentProofs::reject). Nothing else changes.
+     */
+    public static function rejectProof(Closure $lead, string $name = 'digitalProofRejected'): Action
+    {
+        return Action::make($name)
+            ->label('Bukti belum sesuai')->icon(Heroicon::OutlinedArrowUturnLeft)->color('gray')
+            ->visible(fn () => ($l = $lead()) !== null && ! $l->trashed() && $l->paid_at === null && $l->payment_proof_at !== null
+                && PaymentProofs::applies($l) && PaymentProofs::waiting($l)->isNotEmpty())
+            ->requiresConfirmation()
+            ->modalHeading('Bukti transfer belum sesuai?')
+            ->modalDescription('Pembeli menerima email singkat untuk mengunggah ulang bukti lewat tautan yang sama. Pembelian tetap menunggu pembayaran.')
+            ->modalSubmitActionLabel('Minta unggah ulang')
+            ->action(function () use ($lead) {
+                $note = app(PaymentProofs::class)->reject($lead(), auth()->user());
+                Notification::make()->title($note)->{str_contains($note, 'tidak terkirim') ? 'warning' : 'success'}()->send();
             });
     }
 

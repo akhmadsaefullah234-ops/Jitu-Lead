@@ -14,6 +14,7 @@ use App\Models\DigitalAccess;
 use App\Models\DigitalPayment;
 use App\Models\Lead;
 use App\Models\LostReason;
+use App\Models\PaymentProof;
 use App\Models\Stage;
 use App\Models\Tenant;
 use App\Models\User;
@@ -96,19 +97,28 @@ class DigitalStageAutomation
         }
     }
 
+    /**
+     * A proof sent on the buyer's upload page (App\Digital\PaymentProofs, Prompt AK): flagged like a picture in the
+     * chat, whatever the stage or the WhatsApp picture rule, since the buyer sent it on purpose. The lead stays unpaid.
+     */
+    public function proofUploaded(Lead $lead, PaymentProof $proof): void
+    {
+        $this->current->run($lead->tenant, fn () => $this->paymentProof($lead, 'Bukti transfer masuk lewat halaman unggah, perlu dicek', ['payment_proof_id' => $proof->getKey()], uploaded: true));
+    }
+
     /** Flags the lead for a person to check; nothing here (or the AI) says the payment was received. */
-    private function paymentProof(Lead $lead): void
+    private function paymentProof(Lead $lead, string $body = 'Bukti transfer masuk, perlu dicek', ?array $meta = null, bool $uploaded = false): void
     {
         $first = $lead->payment_proof_at === null;
         $lead->forceFill(['payment_proof_at' => now()])->save();
-        $lead->activities()->create(['type' => 'payment_proof', 'body' => 'Bukti transfer masuk, perlu dicek']);
+        $lead->activities()->create(['type' => 'payment_proof', 'body' => $body] + array_filter(['meta' => $meta]));
 
         if (! $first) {
             return;
         }
 
         try {
-            app(Alerts::class)->paymentProof($lead);
+            app(Alerts::class)->paymentProof($lead, $uploaded);
         } catch (Throwable $e) {
             report($e);
         }
@@ -117,7 +127,7 @@ class DigitalStageAutomation
 
         foreach ($this->staff($tenant, $lead) as $person) {
             try {
-                Mail::to($person->email)->send(new PaymentProofReceived($tenant, $lead, 'agar pembelian pindah ke Lunas & akses terkirim'));
+                Mail::to($person->email)->send(new PaymentProofReceived($tenant, $lead, 'agar pembelian pindah ke Lunas & akses terkirim', uploaded: $uploaded));
             } catch (Throwable $e) {
                 report($e);
             }

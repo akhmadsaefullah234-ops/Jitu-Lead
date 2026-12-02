@@ -4,6 +4,7 @@ use App\Http\Controllers\Public\DigitalAccessController;
 use App\Http\Controllers\Public\DigitalPaymentController;
 use App\Http\Controllers\Public\LandingPageController;
 use App\Http\Controllers\Public\LeadFormController;
+use App\Http\Controllers\Public\PaymentProofController;
 use App\Http\Controllers\Public\RegionController;
 use Illuminate\Support\Facades\Route;
 
@@ -39,3 +40,9 @@ Route::middleware('throttle:public-pages')->group(function () {
     Route::get('akses/{token}', [DigitalAccessController::class, 'show'])->where('token', '[A-Za-z0-9]{40}')->middleware('signed')->name('digital.access');
     Route::get('akses/{token}/unduh', [DigitalAccessController::class, 'download'])->where('token', '[A-Za-z0-9]{40}')->middleware('signed')->name('digital.access.download');
 });
+
+// A digital buyer's transfer proof (Prompt AK, App\Digital\PaymentProofs): the signed upload page from the instructions
+// email. The signature is checked in the controller, so an expired link gets a page instead of a bare 403. Uploads are
+// limited per link and per IP (AppServiceProvider "proof-upload").
+Route::get('bukti/{token}', [PaymentProofController::class, 'show'])->where('token', '[A-Za-z0-9]{40}')->middleware('throttle:public-pages')->name('digital.proof');
+Route::post('bukti/{token}', [PaymentProofController::class, 'store'])->where('token', '[A-Za-z0-9]{40}')->middleware('throttle:proof-upload')->name('digital.proof.store');
