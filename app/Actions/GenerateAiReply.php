@@ -1279,7 +1279,7 @@ class GenerateAiReply
                 }
             }
 
-            // Only the same working link, within the lead's resend limit (App\Digital\DigitalAccesses); never a new one.
+            // The working link again, or a new one-download link within the purchase's resend limit (App\Digital\DigitalAccesses).
             if (($action['type'] ?? null) === 'access_resend' && ! ($action['applied'] ?? false)) {
                 $actions[$i]['applied'] = true;
 

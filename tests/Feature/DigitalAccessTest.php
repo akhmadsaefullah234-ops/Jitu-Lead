@@ -15,6 +15,7 @@ use App\Filament\Pages\Inbox;
 use App\Filament\Resources\Leads\LeadResource;
 use App\Filament\Resources\Leads\Pages\EditLead;
 use App\Filament\Resources\Properties\Pages\ManageProperties;
+use App\Mail\DigitalAccessReady;
 use App\Models\AiDraft;
 use App\Models\DigitalAccess;
 use App\Models\Lead;
@@ -229,8 +230,11 @@ class DigitalAccessTest extends TestCase
 
         $this->get(DigitalAccesses::downloadUrl($access))->assertOk();
         $this->get(DigitalAccesses::downloadUrl($access))->assertOk();
-        $this->get(DigitalAccesses::downloadUrl($access))->assertStatus(410)->assertSee('batas unduhan habis');
-        $this->get(DigitalAccesses::url($access))->assertStatus(410);
+        // Another browser is refused; the same one gets its one uncounted retry (Prompt AN), then it stops.
+        $this->withHeader('User-Agent', 'Peramban lain')->get(DigitalAccesses::downloadUrl($access))->assertStatus(410)->assertSee('batas unduhan habis');
+        $this->withHeader('User-Agent', 'Symfony')->get(DigitalAccesses::downloadUrl($access))->assertOk();
+        $this->withHeader('User-Agent', 'Symfony')->get(DigitalAccesses::downloadUrl($access))->assertStatus(410);
+        $this->withHeader('User-Agent', 'Symfony')->get(DigitalAccesses::url($access))->assertStatus(410);
         $this->assertSame(2, $access->refresh()->downloads);
     }
 
@@ -292,16 +296,21 @@ class DigitalAccessTest extends TestCase
 
     public function test_staff_may_resend_three_times_then_only_an_admin(): void
     {
+        $this->in(fn () => $this->game->update(['access_max_downloads' => 1]));
         $lead = $this->paidLead();
         $agent = $this->agent($lead);
         $this->actingInTenant($agent, $this->digital);
 
         foreach ([1, 2, 3] as $i) {
+            $this->use($this->access($lead));
             Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->callAction('digitalAccessResend');
+            $this->assertSame($i, $this->in(fn () => app(DigitalAccesses::class)->resendsUsed($lead)));
         }
 
-        $this->assertSame(3, $this->access($lead)->resends);
-        Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->assertActionDisabled('digitalAccessResend');
+        $this->assertSame(4, $this->in(fn () => DigitalAccess::query()->count()), 'first link and three new ones');
+        $this->use($this->access($lead));
+        Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->assertActionDisabled('digitalAccessResend')
+            ->assertSee('Sisa kiriman ulang tanpa admin: 0 dari 3');
         $this->assertFalse($this->in(fn () => app(DigitalAccesses::class)->resend($lead, $agent, $agent->name))['ok']);
         $this->assertSame(3, $this->in(fn () => LeadActivity::query()->where('type', 'access_resent')->count()));
         $this->assertFalse($this->in(fn () => LeadActivity::query()->where('body', 'like', '%/akses/%')->exists()), 'no link in the activity');
@@ -311,7 +320,7 @@ class DigitalAccessTest extends TestCase
         $this->actingInTenant($admin, $this->digital);
         Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->callAction('digitalAccessResend');
         $old = $this->access($lead);
-        $this->assertSame(4, $old->resends);
+        $this->assertSame(4, $this->in(fn () => app(DigitalAccesses::class)->resendsUsed($lead)));
 
         Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->callAction('digitalAccessReissue');
         $this->assertNotNull($old->refresh()->revoked_at);
@@ -322,6 +331,183 @@ class DigitalAccessTest extends TestCase
 
         $this->actingInTenant($agent, $this->digital);
         Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->assertActionHidden('digitalAccessReissue');
+    }
+
+    // ---- One download per link, resends on request (Prompt AN) -------------------------------------------------
+
+    /** The buyer downloads the link once, from their own browser. */
+    private function use(DigitalAccess $access, string $browser = 'HP Pembeli'): void
+    {
+        $this->withHeader('User-Agent', $browser)->get(DigitalAccesses::downloadUrl($access))->assertOk();
+    }
+
+    public function test_after_one_download_a_resend_sends_a_new_link_and_the_old_one_dies(): void
+    {
+        $this->in(fn () => $this->game->update(['access_max_downloads' => 1, 'access_days' => 30]));
+        $lead = $this->paidLead();
+        $first = $this->access($lead);
+        $this->assertStringContainsString('1 kali unduh', (string) collect($this->sent())->last());
+        $this->assertStringContainsString('maksimal 3 kali', (string) collect($this->sent())->last());
+
+        $this->use($first);
+        $this->withHeader('User-Agent', 'Orang lain')->get(DigitalAccesses::url($first))->assertStatus(410)->assertSee('kami kirim tautan baru');
+
+        $this->travel(2)->days();
+        $agent = $this->agent($lead);
+        $this->actingInTenant($agent, $this->digital);
+        Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->assertActionEnabled('digitalAccessResend')->callAction('digitalAccessResend');
+
+        $new = $this->access($lead);
+        $this->assertNotSame($first->id, $new->id);
+        $this->assertSame(1, $new->max_downloads);
+        $this->assertSame(0, $new->downloads);
+        $this->assertSame($first->expires_at->timestamp, $new->expires_at->timestamp, 'the access period is not extended');
+        $this->assertSame(1, $new->resends);
+        $this->assertNotNull($first->refresh()->revoked_at);
+        $this->assertStringContainsString('/akses/'.$new->token, (string) collect($this->sent())->last());
+        $this->assertStringContainsString('tautan akses baru', (string) collect($this->sent())->last());
+
+        // One working link at a time: the old one shows that it was replaced, the new one downloads once.
+        $this->withHeader('User-Agent', 'HP Pembeli')->get(DigitalAccesses::downloadUrl($first))->assertStatus(410)->assertSee('sudah diganti tautan baru');
+        $this->get(DigitalAccesses::url($new))->assertOk()->assertSee('berlaku untuk 1 kali unduh')->assertSee('maksimal 3 kali');
+        $this->use($new);
+        $this->assertSame(1, $new->refresh()->downloads);
+        $this->assertSame(2, $this->in(fn () => app(DigitalAccesses::class)->resendsLeft($lead)));
+        $this->assertTrue($this->in(fn () => LeadActivity::query()->where('type', 'access_resent')->where('body', 'like', '%kirim ulang ke-1%')->exists()));
+    }
+
+    public function test_a_resend_while_the_link_still_works_sends_the_same_link_and_uses_nothing(): void
+    {
+        $lead = $this->paidLead();
+        $access = $this->access($lead);
+        $agent = $this->agent($lead);
+        $this->actingInTenant($agent, $this->digital);
+
+        foreach (range(1, 5) as $i) {
+            $result = $this->in(fn () => app(DigitalAccesses::class)->resend(Lead::query()->findOrFail($lead->id), $agent, $agent->name));
+            $this->assertTrue($result['ok']);
+            $this->assertFalse($result['baru']);
+        }
+
+        $this->assertSame(1, $this->in(fn () => DigitalAccess::query()->count()));
+        $this->assertSame(0, $this->in(fn () => app(DigitalAccesses::class)->resendsUsed($lead)));
+        $this->assertStringContainsString('/akses/'.$access->token, (string) collect($this->sent())->last());
+        $this->assertStringContainsString('sisa 10 kali unduh', (string) collect($this->sent())->last());
+        $this->get(DigitalAccesses::url($access))->assertOk();
+    }
+
+    public function test_a_failed_download_gets_one_retry_from_the_same_browser_within_ten_minutes(): void
+    {
+        $this->in(fn () => $this->game->update(['access_max_downloads' => 1]));
+        $lead = $this->paidLead();
+        $access = $this->access($lead);
+
+        $this->use($access);
+        // The download broke off: the same browser opens the page again and downloads once more, uncounted.
+        $this->withHeader('User-Agent', 'HP Pembeli')->get(DigitalAccesses::url($access))->assertOk()->assertSee('tidak dihitung');
+        $this->withHeader('User-Agent', 'Peramban lain')->get(DigitalAccesses::downloadUrl($access))->assertStatus(410);
+        $this->use($access);
+        $access->refresh();
+        $this->assertSame(1, $access->downloads);
+        $this->assertNotNull($access->retried_at);
+        $this->assertTrue($this->in(fn () => LeadActivity::query()->where('body', 'like', '%percobaan ulang otomatis%')->exists()));
+
+        // Only once.
+        $this->withHeader('User-Agent', 'HP Pembeli')->get(DigitalAccesses::downloadUrl($access))->assertStatus(410);
+
+        // Not after ten minutes.
+        $this->in(fn () => $this->game->update(['access_max_downloads' => 1]));
+        $agent = $this->agent($lead);
+        $this->in(fn () => app(DigitalAccesses::class)->resend(Lead::query()->findOrFail($lead->id), $agent, $agent->name));
+        $next = $this->access($lead);
+        $this->use($next);
+        $this->travel(11)->minutes();
+        $this->withHeader('User-Agent', 'HP Pembeli')->get(DigitalAccesses::downloadUrl($next))->assertStatus(410);
+        $this->assertNull($next->refresh()->retried_at);
+    }
+
+    public function test_after_the_access_period_only_an_admin_issues_a_link(): void
+    {
+        $this->in(fn () => $this->game->update(['access_max_downloads' => 1, 'access_days' => 3]));
+        $lead = $this->paidLead();
+        $agent = $this->agent($lead);
+        $this->travel(4)->days();
+
+        $this->assertStringContainsString('masa akses sudah habis', (string) $this->in(fn () => app(DigitalAccesses::class)->cannotResend($lead, $agent)));
+        $this->assertStringContainsString('masa akses sudah habis', (string) $this->in(fn () => app(DigitalAccesses::class)->cannotResend($lead, $this->adminOf($this->digital))));
+        $this->assertSame('perlu_admin', $this->in(fn () => DigitalTools::for($this->digital, Lead::query()->findOrFail($lead->id)))->run(DigitalTools::RESEND, [])['status']);
+
+        $result = $this->in(fn () => app(DigitalAccesses::class)->reissue(Lead::query()->findOrFail($lead->id), $this->adminOf($this->digital)));
+        $this->assertTrue($result['ok']);
+        $this->assertTrue($this->access($lead)->expires_at->isFuture());
+    }
+
+    public function test_a_buyer_without_a_number_gets_the_resend_by_email(): void
+    {
+        $this->in(fn () => $this->game->update(['access_max_downloads' => 1]));
+        $lead = $this->paidLead();
+        $this->in(fn () => Lead::query()->whereKey($lead->id)->update(['phone' => null, 'email' => 'dina@example.com']));
+        $this->use($this->access($lead));
+        $sent = count($this->sent());
+
+        $agent = $this->agent($lead);
+        $result = $this->in(fn () => app(DigitalAccesses::class)->resend(Lead::query()->findOrFail($lead->id), $agent, $agent->name));
+
+        $this->assertTrue($result['ok'], $result['pesan']);
+        $this->assertStringContainsString('email', $result['pesan']);
+        $this->assertCount($sent, $this->sent(), 'no WhatsApp without a number');
+        $new = $this->access($lead);
+        Mail::assertSent(DigitalAccessReady::class, fn (DigitalAccessReady $m) => $m->resent && $m->hasTo('dina@example.com')
+            && str_contains($m->link, $new->token) && $m->downloads === 1 && str_contains($m->render(), 'balas email ini'));
+        $this->assertSame(1, $this->in(fn () => app(DigitalAccesses::class)->resendsUsed($lead)));
+
+        // Neither a number nor an address: nothing goes out and no resend is used; the new link waits to be sent as it is.
+        $this->in(fn () => Lead::query()->whereKey($lead->id)->update(['email' => null]));
+        $this->use($new);
+        $this->assertFalse($this->in(fn () => app(DigitalAccesses::class)->resend(Lead::query()->findOrFail($lead->id), $agent, $agent->name))['ok']);
+        $this->assertSame(1, $this->in(fn () => app(DigitalAccesses::class)->resendsUsed($lead)));
+    }
+
+    public function test_the_ai_sends_a_new_link_after_a_download_and_hands_off_after_three(): void
+    {
+        $this->in(fn () => $this->game->update(['access_max_downloads' => 1]));
+        $lead = $this->paidLead();
+        $this->in(fn () => WaChannel::query()->update(['ai_mode' => AiMode::Auto]));
+
+        foreach ([1, 2, 3] as $i) {
+            $old = $this->access($lead);
+            $this->use($old);
+            $this->ai = [$this->toolUse(DigitalTools::RESEND), $this->text('Siap Kak, tautan barunya saya kirim di pesan berikut ya.')];
+            $this->inbound('Kak filenya kehapus, boleh kirim lagi?');
+
+            $this->assertNotSame($old->id, $this->access($lead)->id, "resend {$i}");
+            $this->assertStringContainsString('/akses/'.$this->access($lead)->token, (string) collect($this->sent())->last());
+        }
+
+        $this->use($this->access($lead));
+        $result = $this->in(fn () => DigitalTools::for($this->digital, Lead::query()->findOrFail($lead->id)))->run(DigitalTools::RESEND, []);
+        $this->assertSame('perlu_admin', $result['status']);
+        $this->assertStringContainsString('jangan menjanjikan tautan baru', $result['pesan']);
+        $this->assertSame(3, $this->in(fn () => app(DigitalAccesses::class)->resendsUsed($lead)));
+
+        // An admin may still.
+        $this->assertTrue($this->in(fn () => app(DigitalAccesses::class)->resend(Lead::query()->findOrFail($lead->id), $this->adminOf($this->digital), 'Admin'))['ok']);
+    }
+
+    public function test_resends_stay_inside_one_agency(): void
+    {
+        $this->in(fn () => $this->game->update(['access_max_downloads' => 1]));
+        $other = app(ProvisionTenant::class)('Toko Lain', 'toko-lain', User::factory()->create(), 'digital');
+        $lead = $this->paidLead();
+        $this->use($this->access($lead));
+
+        // From the other agency nothing of this lead's access is seen, so nothing can be sent or issued.
+        $this->assertSame('belum ada tautan akses', $this->in(fn () => app(DigitalAccesses::class)->cannotResend($lead, $this->adminOf($other)), $other));
+        $this->assertSame(1, $this->in(fn () => DigitalAccess::query()->count()));
+
+        $agent = $this->agent($lead);
+        $this->in(fn () => app(DigitalAccesses::class)->resend(Lead::query()->findOrFail($lead->id), $agent, $agent->name));
+        $this->assertSame([$this->digital->id], $this->in(fn () => DigitalAccess::query()->withoutGlobalScopes()->distinct()->pluck('tenant_id')->all()));
     }
 
     public function test_the_inbox_can_resend_too(): void
@@ -371,7 +557,7 @@ class DigitalAccessTest extends TestCase
 
         $this->inbound('Kak tautannya kehapus, boleh kirim lagi?');
 
-        $this->assertSame(1, $this->access($lead)->resends);
+        $this->assertSame(0, $this->access($lead)->resends, 'the link still works: sent as it is, no resend used');
         $this->assertStringContainsString('/akses/'.$this->access($lead)->token, (string) collect($this->sent())->last());
         $this->assertSame(1, $this->in(fn () => DigitalAccess::query()->count()), 'no new link');
 
@@ -385,7 +571,7 @@ class DigitalAccessTest extends TestCase
     public function test_the_ai_hands_off_after_the_limit(): void
     {
         $lead = $this->paidLead();
-        $this->in(fn () => $this->access($lead)->forceFill(['resends' => DigitalAccesses::MAX_RESENDS])->save());
+        $this->in(fn () => $this->access($lead)->forceFill(['resends' => DigitalAccesses::MAX_RESENDS, 'downloads' => DigitalAccesses::DEFAULT_DOWNLOADS])->save());
         $tools = $this->in(fn () => DigitalTools::for($this->digital, Lead::query()->findOrFail($lead->id)));
 
         $result = $tools->run(DigitalTools::RESEND, []);

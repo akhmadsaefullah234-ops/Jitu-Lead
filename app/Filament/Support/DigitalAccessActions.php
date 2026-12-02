@@ -12,8 +12,9 @@ use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\HtmlString;
 
 /**
- * The buyer's access on the lead page and in the Inbox (App\Digital\DigitalAccesses): send the same link again (staff
- * at most three times per lead, an admin any time), "Cabut akses", and an admin's new link. Only for a digital agency.
+ * The buyer's access on the lead page and in the Inbox (App\Digital\DigitalAccesses): send the access again (the same
+ * link while it has a download left, else a new one-download link; staff at most three new links per purchase, an
+ * admin any time), "Cabut akses", and an admin's new link. Only for a digital agency.
  */
 final class DigitalAccessActions
 {
@@ -26,8 +27,7 @@ final class DigitalAccessActions
             ->tooltip(fn () => app(DigitalAccesses::class)->cannotResend($lead(), auth()->user()))
             ->requiresConfirmation()
             ->modalHeading('Kirim ulang tautan akses?')
-            ->modalDescription(fn () => 'Tautan yang sama dikirim lagi ke pembeli lewat WhatsApp. Sudah dikirim ulang '
-                .app(DigitalAccesses::class)->resendsUsed($lead()).' kali; tanpa admin paling banyak '.DigitalAccesses::MAX_RESENDS.' kali.')
+            ->modalDescription(fn () => self::resendNote($lead()))
             ->action(function () use ($lead) {
                 $result = app(DigitalAccesses::class)->resend($lead(), auth()->user(), auth()->user()->name);
                 Notification::make()->title($result['ok'] ? 'Tautan akses dikirim ulang' : 'Tautan akses belum terkirim')->body($result['ok'] ? null : $result['pesan'])
@@ -81,7 +81,22 @@ final class DigitalAccessActions
             .($a->last_ip ? '<br><span style="opacity:.7">Terakhir: '.e($a->last_ip).' · '.e($a->last_user_agent).'</span>' : '').'</li>');
 
         return new HtmlString('<ul style="margin:0;padding-left:1.1rem;display:grid;gap:.4rem">'.$lines->implode('').'</ul>'
-            .'<p style="margin:.5rem 0 0;opacity:.7">Kirim ulang: '.app(DigitalAccesses::class)->resendsUsed($lead).' dari '.DigitalAccesses::MAX_RESENDS.' tanpa admin.</p>');
+            .'<p style="margin:.5rem 0 0;opacity:.7">Sisa kiriman ulang tanpa admin: '.app(DigitalAccesses::class)->resendsLeft($lead).' dari '.DigitalAccesses::MAX_RESENDS
+            .' (terpakai '.app(DigitalAccesses::class)->resendsUsed($lead).'). Tautan yang masih punya sisa unduhan dikirim ulang tanpa mengurangi jatah.</p>');
+    }
+
+    /** What "Kirim ulang akses" will do now, before the person confirms. */
+    private static function resendNote(Lead $lead): string
+    {
+        $accesses = app(DigitalAccesses::class);
+        $ways = 'lewat '.(filled($lead->phone) ? 'WhatsApp' : '').(filled($lead->phone) && filter_var((string) $lead->email, FILTER_VALIDATE_EMAIL) ? ' dan ' : '')
+            .(filter_var((string) $lead->email, FILTER_VALIDATE_EMAIL) ? 'email' : '');
+        $active = $accesses->active($lead);
+
+        return ($active !== null
+            ? 'Tautan yang masih berlaku (sisa '.max(0, $active->max_downloads - $active->downloads).' kali unduh) dikirim lagi '.$ways.'; jatah kirim ulang tidak berkurang.'
+            : 'Tautan lama sudah terpakai: tautan baru (1 kali unduh, masa berlaku tetap) dikirim '.$ways.' dan tautan lama tidak berlaku lagi. Ini memakai 1 jatah kirim ulang.')
+            .' Sisa kiriman ulang tanpa admin: '.$accesses->resendsLeft($lead).' dari '.DigitalAccesses::MAX_RESENDS.'.';
     }
 
     private static function shown(?Lead $lead): bool

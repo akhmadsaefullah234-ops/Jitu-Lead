@@ -90,8 +90,9 @@ class DigitalTools
         if ($this->canAskResend()) {
             $tools[] = [
                 'name' => self::RESEND,
-                'description' => 'Minta sistem mengirim ulang tautan akses yang sama ke pembeli yang SUDAH LUNAS, bila pembeli bilang tautannya hilang atau minta dikirim lagi. '
-                    .'Tidak membuat tautan baru. Bila hasilnya perlu_admin, serahkan ke agen.',
+                'description' => 'Minta sistem mengirim ulang akses ke pembeli yang SUDAH LUNAS, bila pembeli bilang tautannya hilang, unduhannya gagal, atau minta dikirim lagi. '
+                    .'Bila tautan lama masih punya sisa unduhan, tautan itu yang dikirim; bila sudah terpakai, sistem menerbitkan tautan baru untuk 1 kali unduh '
+                    .'(paling banyak '.DigitalAccesses::MAX_RESENDS.' kali per pembelian). Kamu tidak pernah menulis tautan. Bila hasilnya perlu_admin, serahkan ke agen tanpa menjanjikan tautan baru.',
                 'input_schema' => ['type' => 'object', 'properties' => (object) []],
             ];
         }
@@ -185,10 +186,17 @@ class DigitalTools
         }
 
         if (($why = app(DigitalAccesses::class)->cannotResend($this->lead, null)) !== null) {
-            return ['status' => 'perlu_admin', 'pesan' => "Tautan tidak bisa dikirim ulang otomatis ({$why}). Panggil tool ".ReplySignals::HANDOFF_TOOL.' agar admin membantu.'];
+            return ['status' => 'perlu_admin', 'pesan' => "Tautan tidak bisa dikirim ulang otomatis ({$why}). Panggil tool ".ReplySignals::HANDOFF_TOOL
+                .' agar admin membantu. Katakan admin akan mengecek; jangan menjanjikan tautan baru atau waktunya.'];
         }
 
-        $result = ['status' => 'akan_dikirim', 'pesan' => 'Sistem mengirim ulang tautan akses di pesan berikutnya. Katakan itu singkat. Jangan menulis tautan sendiri dan jangan menjanjikan tautan baru.'];
+        $accesses = app(DigitalAccesses::class);
+        $fresh = $accesses->active($this->lead) === null;
+        $result = ['status' => 'akan_dikirim', 'pesan' => ($fresh
+            ? 'Sistem mengirim tautan akses baru (1 kali unduh; tautan lama tidak berlaku lagi) di pesan berikutnya.'
+            : 'Sistem mengirim ulang tautan akses yang masih berlaku di pesan berikutnya.')
+            .' Katakan itu singkat. Jangan menulis tautan sendiri dan jangan menjanjikan kiriman ulang berikutnya.',
+            'sisa_kirim_ulang' => $fresh ? max(0, $accesses->resendsLeft($this->lead) - 1) : $accesses->resendsLeft($this->lead)];
         $this->actions[] = ['type' => 'access_resend', 'input' => [], 'result' => $result];
 
         return $result;

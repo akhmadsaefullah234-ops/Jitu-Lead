@@ -286,7 +286,7 @@ class DigitalTransferFormTest extends TestCase
         $this->assertTrue($access->expires_at->between(now()->addDays(29), now()->addDays(31)));
         $this->assertStringContainsString('/akses/'.$access->token, (string) collect($this->sent())->last());
         Mail::assertSent(DigitalAccessReady::class, fn (DigitalAccessReady $mail) => $mail->hasTo('dina@contoh.test') && $mail->hasReplyTo('halo@velvet.test')
-            && str_contains($mail->render(), '/akses/'.$access->token) && str_contains($mail->render(), 'maksimal 5 kali unduh'));
+            && str_contains($mail->render(), '/akses/'.$access->token) && str_contains($mail->render(), 'untuk 5 kali unduh') && str_contains($mail->render(), 'kami kirim tautan baru (maksimal 3 kali)'));
         $this->assertCount(2, $this->activities('access_sent'));
 
         // Pressed again (a second admin, a double click): nothing new.

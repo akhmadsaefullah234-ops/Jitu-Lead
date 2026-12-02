@@ -20,7 +20,7 @@ class DigitalAccess extends Model
 
     protected function casts(): array
     {
-        return ['expires_at' => 'datetime', 'opened_at' => 'datetime', 'last_downloaded_at' => 'datetime', 'revoked_at' => 'datetime',
+        return ['expires_at' => 'datetime', 'opened_at' => 'datetime', 'last_downloaded_at' => 'datetime', 'revoked_at' => 'datetime', 'retried_at' => 'datetime',
             'downloads' => 'integer', 'max_downloads' => 'integer', 'resends' => 'integer'];
     }
 
@@ -59,6 +59,7 @@ class DigitalAccess extends Model
     public function problem(): ?string
     {
         return match (true) {
+            $this->revoked_at !== null && str_starts_with((string) $this->revoked_reason, 'diganti') => 'sudah diganti tautan baru',
             $this->revoked_at !== null => 'dicabut',
             $this->expired() => 'kedaluwarsa',
             $this->exhausted() => 'batas unduhan habis',
