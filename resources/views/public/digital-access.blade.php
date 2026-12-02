@@ -31,10 +31,14 @@
             @if ($file) Setelah terunduh, buka berkasnya dari Chrome (menu ⋮ &gt; Download). @endif
         </div>
 
+        @if ($retry ?? false)
+            <p class="hint" role="status" style="margin-top:.75rem">Unduhan sebelumnya sudah tercatat. Bila gagal, tekan tombol di atas sekali lagi dalam {{ \App\Digital\DigitalAccesses::RETRY_MINUTES }} menit dari HP atau komputer yang sama; percobaan ini tidak dihitung.</p>
+        @endif
+
         <ul class="muted">
-            <li>Sisa {{ $left }} dari {{ $access->max_downloads }} kali {{ $file ? 'unduh' : 'buka' }}.</li>
-            <li>Berlaku sampai {{ $until }}.</li>
-            <li>Mohon tidak membagikan tautan ini. Ada kendala? Balas chat WhatsApp {{ $tenant->name }}.</li>
+            <li>Tautan ini berlaku untuk {{ $access->max_downloads }} kali {{ $file ? 'unduh' : 'buka' }} (sisa {{ $left }}), sampai {{ $until }}.</li>
+            <li>Bila {{ $file ? 'unduhan' : 'pembukaan' }} gagal atau berkasnya hilang, balas pesan WhatsApp atau email dari {{ $tenant->name }} dan kami kirim tautan baru (maksimal {{ $resends ?? 3 }} kali).</li>
+            <li>Mohon tidak membagikan tautan ini.</li>
         </ul>
     </div>
 </main>

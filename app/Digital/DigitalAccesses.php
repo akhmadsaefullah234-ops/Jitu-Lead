@@ -4,6 +4,8 @@ namespace App\Digital;
 
 use App\Automation\DigitalStages;
 use App\Enums\Role;
+use App\Mail\AgencyMailer;
+use App\Mail\DigitalAccessReady;
 use App\Models\DigitalAccess;
 use App\Models\DigitalPayment;
 use App\Models\Lead;
@@ -12,15 +14,19 @@ use App\Models\User;
 use App\Payments\PaymentInstructions;
 use App\Support\CurrentTenant;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * A paid buyer's access to a digital product: one signed link per buyer (/akses/{token}) that opens a page with a
  * download button, valid for the product's days and downloads (90 and 10 by default), with a trail on the lead
- * (opened, downloads, last IP and browser). Staff or the AI may send the link again at most MAX_RESENDS times per
- * lead; after that only an admin. Moving the lead to Refund, or "Cabut akses", revokes it. The link itself is never
+ * (opened, downloads, last IP and browser). One link works at a time. When the buyer asks again, a link with a
+ * download left is sent as it is; a used-up one is replaced by a new one-download link with the same end date, at most
+ * MAX_RESENDS times per purchase for staff and the AI; after that only an admin (Prompt AN). A download that failed
+ * half way gets one automatic retry on the same link (RETRY_MINUTES, same IP and browser). Moving the lead to Refund, or "Cabut akses", revokes it. The link itself is never
  * written to the activity or shown to the AI (MessageContent::forAi). Only for industry "digital"; must run inside the
  * tenant.
  *
@@ -41,6 +47,9 @@ final class DigitalAccesses
 
     public const MAX_RESENDS = 3;
 
+    /** A used-up link may be downloaded once more, uncounted, from the same IP and browser within this time. */
+    public const RETRY_MINUTES = 10;
+
     /** Same as the server's upload limit (deploy/install.sh: upload_max_filesize and client_max_body_size 10M). */
     public const FILE_MAX_KB = 10240;
 
@@ -53,9 +62,16 @@ final class DigitalAccesses
     /** Always handed to a person for a digital agency, whatever the agency's own handoff words say. */
     public const HANDOFF_WORDS = ['tidak bisa buka', 'link mati', 'refund'];
 
-    public const NEW_MESSAGE = "Halo {nama}, pembayaran {produk} sudah kami terima. Terima kasih 🙏\nAkses Anda (khusus untuk Anda, berlaku sampai {sampai}, maksimal {unduhan} kali unduh): {tautan}\nBuka dengan Chrome. Kalau ada kendala membuka, balas chat ini ya.";
+    public const NEW_MESSAGE = "Halo {nama}, pembayaran {produk} sudah kami terima. Terima kasih 🙏\nAkses Anda (khusus untuk Anda, berlaku sampai {sampai}, {unduhan} kali unduh): {tautan}\nBuka dengan Chrome. Bila unduhan gagal atau berkasnya hilang, balas chat ini dan kami kirim ulang (maksimal {maks} kali).";
 
+    /** The same link, still with downloads left. */
     public const RESEND_MESSAGE = "Halo {nama}, ini tautan akses {produk} Anda: {tautan}\nBerlaku sampai {sampai}, sisa {sisa} kali unduh. Buka dengan Chrome ya.";
+
+    /** A new one-download link after the old one was used (the old one no longer opens). */
+    public const NEW_LINK_MESSAGE = "Halo {nama}, ini tautan akses baru {produk} Anda: {tautan}\nBerlaku untuk {unduhan} kali unduh, sampai {sampai}; tautan sebelumnya tidak berlaku lagi. Buka dengan Chrome ya. Bila masih gagal, balas chat ini (maksimal {maks} kali kirim ulang).";
+
+    /** Why the last resend reached the buyer nowhere, for the activity and the person who pressed it. */
+    private string $lastWhy = '';
 
     public function __construct(private CurrentTenant $current, private PaymentInstructions $whatsapp) {}
 
@@ -141,52 +157,95 @@ final class DigitalAccesses
         return $user !== null && app(CurrentTenant::class)->roleOf($user) === Role::Admin;
     }
 
-    /** Why this person (or the AI, with no person) may not send the link again; null when they may. */
+    /** How many more times the buyer may get a new link without an admin (MAX_RESENDS per purchase). */
+    public function resendsLeft(Lead $lead): int
+    {
+        return max(0, self::MAX_RESENDS - $this->resendsUsed($lead));
+    }
+
+    /**
+     * Why this person (or the AI, with no person) may not send the access again; null when they may. A link that still
+     * has a download left is always sent again as it is (it uses no resend). Once it is used up, a new one-download
+     * link is issued within the original access period, at most MAX_RESENDS times per purchase (an admin any time).
+     */
     public function cannotResend(Lead $lead, ?User $person): ?string
     {
-        $access = $this->active($lead);
+        $latest = $this->latest($lead);
 
         return match (true) {
             ! $this->applies($lead) || $lead->paid_at === null => 'lead belum lunas',
             $this->isRefunded($lead) => 'lead sudah refund',
-            $access === null => ($this->latest($lead) ? 'tautan akses '.$this->latest($lead)->problem().', perlu tautan baru dari admin' : 'belum ada tautan akses'),
+            $latest === null => 'belum ada tautan akses',
+            $this->active($lead) !== null => null,
+            $latest->revoked_at !== null => 'tautan akses dicabut, perlu tautan baru dari admin',
+            $latest->expired() => 'masa akses sudah habis, perlu tautan baru dari admin',
+            ! self::hasTarget($lead) => 'produk belum punya berkas atau tautan akses',
             ! self::isAdmin($person) && $this->resendsUsed($lead) >= self::MAX_RESENDS => 'sudah dikirim ulang '.self::MAX_RESENDS.' kali, perlu admin',
             default => null,
         };
     }
 
     /**
-     * Sends the same working link again (never a new one): staff or the AI at most MAX_RESENDS times per lead, an
-     * admin any time. Every resend is written to the activity, without the link.
+     * The buyer asked for the access again (staff on the lead page or Inbox, or the AI's kirim_ulang_akses):
+     * - the link still has a download left: the same link is sent again, and no resend is used;
+     * - it is used up (within the access period): the old link stops, a new one with one download and the same end
+     *   date is issued and sent, and that is one resend. Staff and the AI at most MAX_RESENDS per purchase, an admin
+     *   any time ("Tautan akses baru" stays the admin's way to fresh days and downloads).
+     * Sent on WhatsApp when the buyer has a number and by email when they have an address, like the first message.
+     * A resend that reached the buyer on neither is not counted; the new link stays, so the next try sends it as it
+     * is. Every resend, sent or refused, is written to the activity without the link.
      *
      * @param  string  $by  who asked, for the activity: a person's name or "AI"
-     * @return array{ok: bool, pesan: string}
+     * @return array{ok: bool, pesan: string, baru?: bool}
      */
     public function resend(Lead $lead, User $actor, string $by, bool $asPerson = true): array
     {
         $lead->loadMissing('property');
 
-        if (($why = $this->cannotResend($lead, $asPerson ? $actor : null)) !== null) {
-            $lead->activities()->create(['type' => 'access_not_sent', 'body' => "Kirim ulang tautan akses oleh {$by} ditolak: {$why}."]);
+        // One at a time per purchase: staff and the AI pressing together never issue two links or pass the limit.
+        return Cache::lock('digital-access-resend:'.$lead->getKey(), 30)->block(10, function () use ($lead, $actor, $by, $asPerson) {
+            if (($why = $this->cannotResend($lead, $asPerson ? $actor : null)) !== null) {
+                $lead->activities()->create(['type' => 'access_not_sent', 'body' => "Kirim ulang tautan akses oleh {$by} ditolak: {$why}."]);
 
-            return ['ok' => false, 'pesan' => $why];
-        }
+                return ['ok' => false, 'pesan' => $why];
+            }
 
-        $access = $this->active($lead);
+            $access = $this->active($lead);
+            $fresh = $access === null;
 
-        if (($why = $this->deliver($lead, $access, $actor, self::RESEND_MESSAGE)) !== null) {
-            $lead->activities()->create(['type' => 'access_not_sent', 'body' => "Kirim ulang tautan akses oleh {$by} gagal: {$why}."]);
+            if ($fresh) {
+                $old = $this->latest($lead);
+                $this->revoke($lead, null, 'diganti tautan kirim ulang', false);
+                $access = $this->create($lead, $lead->property, null, 1, $old->expires_at, $old);
+            }
 
-            return ['ok' => false, 'pesan' => $why];
-        }
+            $sent = $this->deliverEverywhere($lead, $access, $actor, $fresh);
 
-        $access->increment('resends');
-        $used = $this->resendsUsed($lead);
-        $lead->activities()->create(['type' => 'access_resent', 'user_id' => $asPerson ? $actor->getKey() : null,
-            'body' => "Tautan akses dikirim ulang oleh {$by} (kirim ulang ke-{$used}, batas ".self::MAX_RESENDS.' tanpa admin).',
-            'meta' => ['digital_access_id' => $access->getKey()]]);
+            if ($sent === []) {
+                $lead->activities()->create(['type' => 'access_not_sent', 'body' => "Kirim ulang tautan akses oleh {$by} gagal: ".$this->lastWhy.'.',
+                    'meta' => ['digital_access_id' => $access->getKey()]]);
 
-        return ['ok' => true, 'pesan' => 'Tautan akses dikirim ulang lewat WhatsApp.'];
+                return ['ok' => false, 'pesan' => $this->lastWhy, 'baru' => $fresh];
+            }
+
+            $ways = implode(' dan ', $sent);
+
+            if (! $fresh) {
+                $lead->activities()->create(['type' => 'access_resent', 'user_id' => $asPerson ? $actor->getKey() : null,
+                    'body' => "Tautan akses yang sama dikirim ulang oleh {$by} lewat {$ways} (masih sisa ".max(0, $access->max_downloads - $access->downloads).' kali unduh; jatah kirim ulang tidak berkurang).',
+                    'meta' => ['digital_access_id' => $access->getKey()]]);
+
+                return ['ok' => true, 'pesan' => "Tautan akses yang masih berlaku dikirim ulang lewat {$ways}.", 'baru' => false];
+            }
+
+            $access->increment('resends');
+            $used = $this->resendsUsed($lead);
+            $lead->activities()->create(['type' => 'access_resent', 'user_id' => $asPerson ? $actor->getKey() : null,
+                'body' => "Tautan akses baru (1 kali unduh) dikirim ulang oleh {$by} lewat {$ways}; tautan lama tidak berlaku lagi (kirim ulang ke-{$used}, batas ".self::MAX_RESENDS.' tanpa admin).',
+                'meta' => ['digital_access_id' => $access->getKey()]]);
+
+            return ['ok' => true, 'pesan' => "Tautan akses baru dikirim lewat {$ways}; tautan lama tidak berlaku lagi.", 'baru' => true];
+        });
     }
 
     /**
@@ -274,20 +333,90 @@ final class DigitalAccesses
         return $counted;
     }
 
+    /**
+     * The one automatic retry of a used-up link: the last counted download was from this IP and browser less than
+     * RETRY_MINUTES ago, and the retry is still unused. Only checks; useRetry() takes it.
+     */
+    public static function canRetry(DigitalAccess $access, ?string $ip, ?string $agent): bool
+    {
+        return $access->revoked_at === null && ! $access->expired() && $access->exhausted() && $access->retried_at === null
+            && $access->last_downloaded_at !== null && $access->last_downloaded_at->gt(now()->subMinutes(self::RETRY_MINUTES))
+            && $ip !== null && $access->last_ip === Str::limit($ip, 45, '') && $access->last_user_agent === Str::limit((string) $agent, 255, '');
+    }
+
+    /** Takes the retry in one statement (so two clicks never both get it). True when this request got it. */
+    public static function useRetry(DigitalAccess $access, ?string $ip, ?string $agent): bool
+    {
+        if (! self::canRetry($access, $ip, $agent)) {
+            return false;
+        }
+
+        $taken = DigitalAccess::query()->withoutGlobalScopes()->whereKey($access->getKey())->whereNull('revoked_at')->whereNull('retried_at')
+            ->where('expires_at', '>', now())->where('last_downloaded_at', '>', now()->subMinutes(self::RETRY_MINUTES))
+            ->update(['retried_at' => now(), 'updated_at' => now()]) === 1;
+
+        $access->refresh();
+
+        return $taken;
+    }
+
     public static function date(Carbon $at): string
     {
         return $at->copy()->timezone(app(CurrentTenant::class)->get()?->timezone ?: 'Asia/Jakarta')->translatedFormat('j M Y');
     }
 
-    private function create(Lead $lead, ?Property $product, ?DigitalPayment $payment): DigitalAccess
+    /** A new link: the product's days and downloads, or (a resend) the given downloads and the old link's end date. */
+    private function create(Lead $lead, ?Property $product, ?DigitalPayment $payment, ?int $downloads = null, ?Carbon $until = null, ?DigitalAccess $replaces = null): DigitalAccess
     {
         $days = max(1, min(self::MAX_DAYS, (int) ($product?->access_days ?: self::DEFAULT_DAYS)));
-        $downloads = max(1, min(self::MAX_DOWNLOADS, (int) ($product?->access_max_downloads ?: self::DEFAULT_DOWNLOADS)));
+        $downloads ??= max(1, min(self::MAX_DOWNLOADS, (int) ($product?->access_max_downloads ?: self::DEFAULT_DOWNLOADS)));
 
         return DigitalAccess::query()->create([
-            'tenant_id' => $lead->tenant_id, 'lead_id' => $lead->getKey(), 'property_id' => $product?->getKey(), 'digital_payment_id' => $payment?->getKey(),
-            'token' => Str::random(40), 'expires_at' => now()->addDays($days), 'max_downloads' => $downloads,
+            'tenant_id' => $lead->tenant_id, 'lead_id' => $lead->getKey(), 'property_id' => $replaces?->property_id ?? $product?->getKey(),
+            'digital_payment_id' => $replaces?->digital_payment_id ?? $payment?->getKey(),
+            'token' => Str::random(40), 'expires_at' => $until ?? now()->addDays($days), 'max_downloads' => $downloads,
         ]);
+    }
+
+    /**
+     * A resend on WhatsApp (when the buyer has a number) and by email (when they have an address, in the agency's
+     * name with Reply-To). Returns the ways it went out ("WhatsApp", "email"); empty when neither.
+     *
+     * @return list<string>
+     */
+    private function deliverEverywhere(Lead $lead, DigitalAccess $access, User $actor, bool $fresh): array
+    {
+        $sent = [];
+        $why = filled($lead->phone) ? $this->deliver($lead, $access, $actor, $fresh ? self::NEW_LINK_MESSAGE : self::RESEND_MESSAGE) : 'lead belum punya nomor WhatsApp';
+
+        if ($why === null) {
+            $sent[] = 'WhatsApp';
+        }
+
+        $mail = filter_var((string) $lead->email, FILTER_VALIDATE_EMAIL) ? $this->mail($lead, $access) : false;
+
+        if ($mail) {
+            $sent[] = 'email';
+        }
+
+        $this->lastWhy = PaymentInstructions::whatsappWhy($why ?? 'pengiriman gagal')
+            .(filter_var((string) $lead->email, FILTER_VALIDATE_EMAIL) ? '; email gagal terkirim' : '; pembeli tanpa email');
+
+        return $sent;
+    }
+
+    private function mail(Lead $lead, DigitalAccess $access): bool
+    {
+        try {
+            AgencyMailer::send($lead->email, new DigitalAccessReady($this->current->get() ?? $lead->tenant, $lead, self::url($access),
+                max(1, (int) ceil(now()->diffInDays($access->expires_at))), (int) max(0, $access->max_downloads - $access->downloads), resent: true), $lead);
+        } catch (Throwable $e) {
+            report($e);
+
+            return false;
+        }
+
+        return true;
     }
 
     private function deliver(Lead $lead, DigitalAccess $access, User $actor, string $template): ?string
@@ -295,7 +424,7 @@ final class DigitalAccesses
         $text = strtr($template, [
             '{nama}' => $lead->name ?: 'Kak', '{produk}' => $lead->property?->name ?? 'produk', '{tautan}' => self::url($access),
             '{sampai}' => self::date($access->expires_at), '{unduhan}' => (string) $access->max_downloads,
-            '{sisa}' => (string) max(0, $access->max_downloads - $access->downloads),
+            '{sisa}' => (string) max(0, $access->max_downloads - $access->downloads), '{maks}' => (string) self::MAX_RESENDS,
         ]);
 
         return $this->whatsapp->deliver($lead, $actor, $text, self::ORIGIN);

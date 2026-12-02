@@ -13,7 +13,12 @@
 <body>
 <div class="card">
     <h1 style="font-size:1.3rem;margin:0 0 .5rem">Akses belum tersedia</h1>
-    <p style="margin:0">Tautan ini tidak bisa dibuka{{ filled($problem ?? null) ? ' ('.$problem.')' : '' }}. Balas chat WhatsApp {{ $tenant->name }}, admin akan membantu.</p>
+    <p style="margin:0">Tautan ini tidak bisa dibuka{{ filled($problem ?? null) ? ' ('.$problem.')' : '' }}.</p>
+    @if ($canAsk ?? false)
+        <p style="margin:.5rem 0 0">Tautan ini sudah dipakai untuk unduhan. Bila unduhan gagal atau berkasnya hilang, balas pesan {{ ($email ?? false) ? 'WhatsApp atau email' : 'WhatsApp' }} dari {{ $tenant->name }} dan kami kirim tautan baru (maksimal {{ $resends ?? 3 }} kali).</p>
+    @else
+        <p style="margin:.5rem 0 0">Balas chat WhatsApp {{ $tenant->name }}, admin akan membantu.</p>
+    @endif
 </div>
 </body>
 </html>
