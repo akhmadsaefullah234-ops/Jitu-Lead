@@ -172,7 +172,6 @@ class Inbox extends Page
             'closings' => $closings,
             'closingCount' => count($waiting),
             'pickupFailedCount' => InboxShipping::pickupFailedCount($waiting),
-            'deliveryFailedCount' => InboxShipping::deliveryFailedCount($waiting),
             // Riwayat kirim (Prompt W): for the team only, never shown to the buyer or the AI.
             'buyerRisk' => $shipping && $conversation?->lead ? BuyerRisk::forLead($conversation->lead) : null,
             'parcelAttention' => ParcelFollowUps::attention($conversations->pluck('lead_id')->push($conversation?->lead_id)),
