@@ -5,6 +5,7 @@ namespace App\Providers\Filament;
 use App\Filament\Admin\Pages\Dashboard;
 use App\Filament\Support\InitialsAvatarProvider;
 use App\Http\Middleware\NoCurrentTenant;
+use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -35,6 +36,9 @@ class AdminPanelProvider extends PanelProvider
             ->brandName('JITU LEAD Admin')
             ->defaultAvatarProvider(InitialsAvatarProvider::class)
             ->login()
+            // Profile with two-step verification (authenticator app): optional to sign in, required for the Data Lead download.
+            ->profile()
+            ->multiFactorAuthentication([AppAuthentication::make()->recoverable()])
             ->brandLogo(asset('images/logo.svg'))
             ->brandLogoHeight('2.25rem')
             ->favicon(asset('images/icon.png'))
