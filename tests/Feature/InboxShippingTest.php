@@ -96,7 +96,9 @@ class InboxShippingTest extends TestCase
 
         $closings = $this->inShop(fn () => InboxShipping::closings(Lead::query()->get()));
 
-        $this->assertEqualsCanonicalizing([$none->id, $ready->id, $confirmed->id], array_keys($closings));
+        $this->assertEqualsCanonicalizing([$none->id, $ready->id, $confirmed->id, $failed->id], array_keys($closings));
+        // A failed delivery gets the red "Gagal kirim" mark (Prompt V), not the green OK.
+        $this->assertSame(InboxShipping::DELIVERY_FAILED, $closings[$failed->id]['kind']);
         $this->assertSame(['OK · belum ada resi', 'cara bayar kosong'], [$closings[$none->id]['label'], $closings[$none->id]['reason']]);
         $this->assertSame('OK · resi belum dicetak', $closings[$ready->id]['label']);
         $this->assertSame('OK · belum ada resi', $closings[$confirmed->id]['label']);
@@ -114,6 +116,8 @@ class InboxShippingTest extends TestCase
         foreach ([$printed, $failed, $done, $plain] as $lead) {
             $this->assertStringNotContainsString('wa-ok', $this->card($html, $lead), $lead->name);
         }
+        $this->assertSame(1, substr_count($this->card($html, $failed), 'class="wa-fail"'));
+        $this->assertStringContainsString('>Gagal kirim<', $this->card($html, $failed));
 
         // The other shipping marks and the location buttons are gone from the Inbox.
         foreach (['Dicetak · menunggu jemput', 'Gagal dijemput', 'Gagal antar', 'perlu dipilih', 'Lokasi pasti', 'Pilih lokasi', 'Perlu tindakan pengiriman', 'cara bayar kosong'] as $gone) {
