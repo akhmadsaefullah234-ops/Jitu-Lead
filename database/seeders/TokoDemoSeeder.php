@@ -271,7 +271,7 @@ class TokoDemoSeeder extends DemoSeeder
             'body' => $status === AiDraft::SENT ? $conversation->messages()->where('direction', 'out')->latest('id')->value('body') : null]);
     }
 
-    /** Seven parcels: two not printed yet, one waiting for its resi, one on its way, one failed delivery, one failed pickup, one cancelled. */
+    /** Eight parcels: two not printed yet, one waiting for its resi, one on its way, one failed delivery, one failed pickup, one cancelled, one delivered. */
     private function parcels(array $leads): void
     {
         $n = 0;
@@ -308,6 +308,10 @@ class TokoDemoSeeder extends DemoSeeder
                 ['at' => $failedAt->copy()->subHours(5)->toIso8601String(), 'code' => 'AWB', 'status' => ShipmentStatus::AWB_CREATED, 'description' => 'Resi DEMO0000000007 terbit (JNE REG)'],
                 ['at' => $failedAt->toIso8601String(), 'code' => 'FAILED TO PICKUP', 'status' => ShipmentStatus::PICKUP_FAILED, 'description' => 'SHIPMENT NOT READY'],
             ]])->forceFill(['created_at' => $failedAt->copy()->subHours(5)])->save();
+
+        // Delivered a few days ago (Riwayat Pembeli > Sukses diterima).
+        $parcel($leads['Lina Contoh'], ['state' => Shipment::SHIPPED, 'awb' => 'DEMO0000000011', 'status' => ShipmentStatus::DELIVERED, 'is_cod' => false,
+            'printed_at' => now()->subDays(6), 'tracked_at' => now()->subDays(3), 'final_at' => now()->subDays(3)]);
 
         foreach (['Gilang Contoh', 'Hana Contoh', 'Indra Contoh', 'Kiki Contoh', 'Nina Contoh'] as $i => $name) {
             $leads[$name]->forceFill(['tracking_number' => 'DEMO000000000'.[1, 2, 4, 5, 7][$i]])->save();

@@ -8,6 +8,7 @@ use App\Leads\AddressCheck;
 use App\Leads\ChatShippingDetails;
 use App\Models\Lead;
 use App\Models\Shipment;
+use App\Shipping\Buyers\BuyerRisk;
 use App\Shipping\Carriers\CarrierException;
 use App\Shipping\Carriers\CarrierLocation;
 use App\Shipping\Carriers\Carriers;
@@ -52,6 +53,18 @@ class ShipmentActions
 
     /** @var array<string, ShipmentDraft> one preview per lead and choice for one request */
     private static array $drafts = [];
+
+    /** "⚠ Riwayat kirim Tinggi: ..." for the Buat resi form, or null. */
+    public static function riskLine(?Lead $lead): ?string
+    {
+        if ($lead === null) {
+            return null;
+        }
+
+        $risk = BuyerRisk::cached($lead, collect());
+
+        return BuyerRisk::line($risk) ?? ($risk->area !== null ? $risk->area : null);
+    }
 
     public static function available(): bool
     {
@@ -279,6 +292,9 @@ class ShipmentActions
 
         return $self
             ->schema([
+                // Riwayat kirim (Prompt W): for the team only, with the reasons (resi and date).
+                Text::make(fn () => ($r = self::riskLine($lead())) !== null ? new HtmlString('<span style="display:block;padding:.4rem .6rem;border-radius:.5rem;background:#fef3c7;color:#92400e;font-size:.875rem">'.e($r).'</span>') : '')
+                    ->visible(fn () => self::riskLine($lead()) !== null),
                 Radio::make('payment')->label('Cara bayar')->options(Shipments::PAYMENTS)->inline()->live()->default(null)
                     ->visible(fn () => self::asksPayment($lead()))
                     ->helperText(fn () => ($s = app(Shipments::class)->paymentSuggestion($lead())) !== null
@@ -712,6 +728,27 @@ class ShipmentActions
             ->action(function () use ($lead) {
                 app(AutoShipments::class)->cancel($lead(), auth()->user());
                 Notification::make()->title('Resi otomatis dibatalkan')->success()->send();
+            });
+    }
+
+    /**
+     * "Setujui resi COD" (Prompt W): shown while resi otomatis holds a COD order because the buyer's delivery history
+     * is "Tinggi". Approving schedules resi otomatis again; nothing is said to the buyer.
+     *
+     * @param  Closure(): ?Lead  $lead
+     */
+    public static function approveRisk(Closure $lead, string $name = 'approveRisk'): Action
+    {
+        return Action::make($name)->label('Setujui resi COD')->icon(Heroicon::OutlinedShieldCheck)->color('warning')
+            ->visible(fn () => self::available() && ($l = $lead()) !== null && $l->risk_approved_at === null
+                && str_contains((string) $l->auto_shipment_note, AutoShipments::RISK_HOLD))
+            ->requiresConfirmation()->modalHeading('Setujui resi COD untuk pembeli ini?')
+            ->modalDescription(fn () => 'Riwayat kirim pembeli Tinggi: '.implode('; ', array_slice(BuyerRisk::forLead($lead())->reasons, 0, 3))
+                .'. Setelah disetujui, resi otomatis dijadwalkan lagi. Pembeli tidak diberi tahu soal penilaian ini.')
+            ->modalSubmitActionLabel('Setujui')
+            ->action(function () use ($lead) {
+                app(AutoShipments::class)->approveRisk($lead(), auth()->user());
+                Notification::make()->title('Resi COD disetujui')->success()->send();
             });
     }
 

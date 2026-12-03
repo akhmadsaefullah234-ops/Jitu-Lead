@@ -5,11 +5,13 @@ namespace App\Push;
 use App\Enums\Role;
 use App\Filament\Pages\Inbox;
 use App\Filament\Resources\Leads\LeadResource;
+use App\Filament\Support\ShipmentActions;
 use App\Jobs\SendPushAlert;
 use App\Models\Lead;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Models\WaMessage;
+use App\Shipping\Buyers\BuyerRisk;
 use App\Support\CurrentTenant;
 use App\WhatsApp\MessageContent;
 use Illuminate\Support\Collection;
@@ -34,6 +36,11 @@ class Alerts
         }
 
         $body = collect([$lead->name, $firstMessage ? Str::limit($firstMessage, 80) : ($lead->phone ?: $lead->email)])->filter()->implode(' · ');
+
+        // Riwayat kirim (Prompt W): a buyer of a shop with shipping whose earlier parcels failed or came back. Team only.
+        if (ShipmentActions::available() && filled($lead->phone) && ($risk = BuyerRisk::line(BuyerRisk::forLead($lead))) !== null) {
+            $body .= "\n".Str::limit($risk, 160);
+        }
 
         $this->send($this->recipients($tenant, $lead, withAdmins: true), 'notify_leads', [
             'title' => "Lead baru dari {$via}",

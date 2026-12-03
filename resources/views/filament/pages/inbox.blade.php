@@ -79,6 +79,9 @@
         .wa-faildet button { border: 1px solid var(--gray-300); border-radius: 9999px; padding: .1rem .6rem; font-size: .75rem; font-weight: 600; }
         .dark .wa-faildet button { border-color: var(--gray-600); }
         .wa-fchip { flex-wrap: wrap; }
+        .wa-risk { font-size: .8125rem; color: var(--gray-700); }
+        .wa-risk[data-level="high"] b { color: #b91c1c; } .wa-risk[data-level="attention"] b { color: #b45309; }
+        .dark .wa-risk { color: var(--gray-300); } .dark .wa-risk[data-level="high"] b { color: #fca5a5; } .dark .wa-risk[data-level="attention"] b { color: #fcd34d; }
         .wa-fchip .fail { color: #b91c1c; font-weight: 600; }
         .wa-fchip[aria-pressed="true"] .fail { color: inherit; }
         .wa-okline { color: #166534; font-weight: 600; }
@@ -192,6 +195,13 @@
                         @elseif ($parcelFollowUp)
                             <div>Follow-up paket gagal antar aktif · terkirim {{ $parcelFollowUp->sent_count }} pesan</div>
                         @endif
+                        @if ($buyerRisk && ($buyerRisk->level === \App\Shipping\Buyers\BuyerRisk::HIGH || $buyerRisk->level === \App\Shipping\Buyers\BuyerRisk::ATTENTION || $buyerRisk->area))
+                            <div class="wa-risk" data-level="{{ $buyerRisk->level }}" title="Hanya untuk tim; tidak terlihat oleh pembeli dan AI">
+                                @if ($buyerRisk->label())<b>Riwayat kirim: {{ $buyerRisk->label() }}</b>@if ($buyerRisk->override) (dikoreksi admin)@endif @endif
+                                @foreach (array_slice($buyerRisk->reasons, 0, 3) as $reason)<span> · {{ $reason }}</span>@endforeach
+                                @if ($buyerRisk->area)<span class="wa-risk-area"> · {{ $buyerRisk->area }}</span>@endif
+                            </div>
+                        @endif
                         @if ($lead->payment_proof_at && ! $lead->paid_at)<span class="wa-dot" title="Bukti transfer masuk, perlu dicek"></span>@endif
                             <x-filament::icon icon="heroicon-m-chevron-down" class="chev" />
                         </button>
@@ -199,7 +209,7 @@
                         @if ($lead->auto_shipment_state === \App\Shipping\Shipments\AutoShipments::SCHEDULED)<span class="wa-print">{{ $this->cancelAutoShipmentAction }}</span>@endif
                         <span class="wa-chip-prod">{{ $this->productAction }}</span>
                         <span class="wa-more">
-                            <x-filament-actions::group :actions="[$this->paymentReceivedAction, $this->digitalPaymentReceivedAction, $this->digitalProofRejectedAction, $this->digitalPaymentLinkAction, $this->digitalAccessResendAction, $this->createShipmentAction, $this->retryShipmentAction, $this->linkShipmentAction, $this->trackShipmentAction, $this->shipmentLabelAction, $this->cancelShipmentAction, $this->stopParcelFollowUpAction, $this->trackingAction, $this->shippingQuoteAction, $this->openLeadAction]"
+                            <x-filament-actions::group :actions="[$this->paymentReceivedAction, $this->approveRiskAction, $this->digitalPaymentReceivedAction, $this->digitalProofRejectedAction, $this->digitalPaymentLinkAction, $this->digitalAccessResendAction, $this->createShipmentAction, $this->retryShipmentAction, $this->linkShipmentAction, $this->trackShipmentAction, $this->shipmentLabelAction, $this->cancelShipmentAction, $this->stopParcelFollowUpAction, $this->trackingAction, $this->shippingQuoteAction, $this->openLeadAction]"
                                 icon="heroicon-m-ellipsis-horizontal" label="Aksi lain" tooltip="Aksi lain" color="gray" :icon-button="true" dropdown-placement="bottom-end" />
                         </span>
                     </div>

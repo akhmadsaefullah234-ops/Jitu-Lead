@@ -12,6 +12,7 @@ use App\Models\Property;
 use App\Models\Stage;
 use App\Reports\DashboardData;
 use App\Reports\LeadOrigin;
+use App\Shipping\Buyers\BuyerRisk;
 use App\Shipping\Shipments\AutoShipments;
 use App\Support\CurrentTenant;
 use App\Support\Industry;
@@ -32,6 +33,7 @@ use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
+use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
@@ -103,6 +105,13 @@ class LeadsTable
                     ->wrap()
                     ->visible(fn () => ShipmentActions::available())
                     ->toggleable(isToggledHiddenByDefault: true),
+                // Riwayat kirim (Prompt W): the buyer's earlier parcels, for the team only (never the buyer or the AI).
+                TextColumn::make('buyer_risk')->label('Riwayat kirim')->badge()
+                    ->visible(fn () => ShipmentActions::available())
+                    ->state(fn (Lead $record, $livewire) => BuyerRisk::cached($record, self::pageLeads($livewire))->label())
+                    ->color(fn (Lead $record, $livewire) => BuyerRisk::cached($record, collect())->color())
+                    ->tooltip(fn (Lead $record) => BuyerRisk::cached($record, collect())->details() ?: null)
+                    ->placeholder('-')->toggleable(),
                 MobileDetails::secondary(TextColumn::make('created_at'))
                     ->label('Masuk')
                     ->since()
@@ -269,5 +278,13 @@ class LeadsTable
             ->title($moved > 0 ? "{$moved} lead dipindahkan" : 'Tidak ada agen lain yang bisa menerima lead ini')
             ->color($moved > 0 ? 'success' : 'warning')
             ->send();
+    }
+
+    /** The leads on the table's current page (Riwayat kirim is computed for them at once). */
+    private static function pageLeads(mixed $livewire): Collection
+    {
+        $records = $livewire->getTableRecords();
+
+        return collect($records instanceof Paginator ? $records->items() : $records);
     }
 }

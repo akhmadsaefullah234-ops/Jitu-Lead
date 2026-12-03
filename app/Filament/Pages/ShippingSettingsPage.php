@@ -115,6 +115,7 @@ class ShippingSettingsPage extends Page
                 'delay_minutes' => AutoShipments::settings($account)['delay'],
                 'daily_limit' => AutoShipments::settings($account)['daily'],
                 'cod_max' => AutoShipments::settings($account)['cod_max'],
+                'risk_hold' => AutoShipments::settings($account)['risk_hold'],
             ],
         ]);
 
@@ -173,6 +174,9 @@ class ShippingSettingsPage extends Page
                         ->helperText('Selebihnya dibuat manual.')->visible(fn (Get $get) => (bool) $get('auto.enabled')),
                     TextInput::make('auto.cod_max')->label('Batas nilai COD per paket')->numeric()->integer()->minValue(0)->prefix('Rp')
                         ->helperText('Paket COD di atas nilai ini perlu dibuat manual.')->visible(fn (Get $get) => (bool) $get('auto.enabled')),
+                    Toggle::make('auto.risk_hold')->label('Tahan resi COD pembeli berisiko retur Tinggi sampai CS menyetujui')->columnSpanFull()
+                        ->helperText('Pembeli yang pernah retur karena kesalahannya sendiri, atau 2 kali retur, menunggu tombol "Setujui resi COD" di Inbox. Pembeli tidak diberi tahu dan pesanan tidak ditolak. Bawaan mati.')
+                        ->visible(fn (Get $get) => (bool) $get('auto.enabled')),
                 ]),
         ]);
     }
@@ -291,6 +295,7 @@ class ShippingSettingsPage extends Page
                     'delay_minutes' => (int) ($state['auto']['delay_minutes'] ?? config('carriers.auto.delay_minutes')),
                     'daily_limit' => (int) ($state['auto']['daily_limit'] ?? config('carriers.auto.daily_limit')),
                     'cod_max' => (int) ($state['auto']['cod_max'] ?? config('carriers.auto.cod_max')),
+                    'risk_hold' => (bool) ($state['auto']['risk_hold'] ?? false),
                 ],
             ], $place ? ['origin_label' => CarrierLocation::fromArray($place)->label(), 'origin_postal' => $place['postalCode'] ?? null, 'origin_sub_district' => $place['subDistrict'] ?? null] : []),
         ]);

@@ -4,6 +4,9 @@ namespace App\Providers;
 
 use App\Ai\Transcriber;
 use App\Ai\WhisperTranscriber;
+use App\Models\BuyerRiskOverride;
+use App\Models\Lead;
+use App\Shipping\Buyers\BuyerRisk;
 use App\Support\CurrentTenant;
 use App\Tutorials\CaptureFakes;
 use Filament\Actions\Action;
@@ -24,6 +27,8 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->scoped(CurrentTenant::class);
+        // Per-request memo of App\Shipping\Buyers\BuyerRisk (area lines, returned addresses).
+        $this->app->scoped(BuyerRisk::class.'.cache', fn () => new \ArrayObject);
         $this->app->bind(Transcriber::class, WhisperTranscriber::class);
     }
 
@@ -32,6 +37,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // Deleting a buyer's last lead (privacy) also deletes an admin's correction of their delivery-risk level.
+        Lead::forceDeleted(function (Lead $lead) {
+            if (filled($lead->phone) && ! Lead::withTrashed()->withoutGlobalScope('tenant')->where('tenant_id', $lead->tenant_id)->where('phone', $lead->phone)->exists()) {
+                BuyerRiskOverride::query()->withoutGlobalScopes()->where('tenant_id', $lead->tenant_id)->where('phone', $lead->phone)->delete();
+            }
+        });
+
         if (CaptureFakes::enabled()) {
             CaptureFakes::register();
         }

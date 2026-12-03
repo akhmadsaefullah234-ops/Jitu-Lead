@@ -152,6 +152,7 @@ class Lead extends Model
             'payment_unique_code' => 'integer',
             'payment_amount' => 'integer',
             'auto_shipment_at' => 'datetime',
+            'risk_approved_at' => 'datetime',
             'shipped_at' => 'datetime',
             'provider_location_candidates' => 'array',
             'provider_location_at' => 'datetime',
