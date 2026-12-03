@@ -6,6 +6,7 @@ use App\Filament\Pages\AiHealthPage;
 use App\Filament\Pages\AiModes;
 use App\Filament\Pages\BuyerHistoryPage;
 use App\Filament\Pages\CtwaReadinessPage;
+use App\Filament\Pages\CustomerReviews;
 use App\Filament\Pages\FactReview;
 use App\Filament\Pages\PaymentGatewayPage;
 use App\Filament\Pages\PaymentSettingsPage;
@@ -83,6 +84,7 @@ final class SettingsCatalog
             ShippingSettingsPage::class => ['payments', 'Asal kiriman, kurir, ongkir, Everpro, resi otomatis, dan pesan status kiriman.', 'ongkir ongkos kirim kurir everpro resi asal zona tarif promo status kiriman'],
 
             MediaAssetResource::class => ['media', 'Foto, brosur, video, dan dokumen untuk dikirim di chat.', 'foto gambar brosur video dokumen pdf price list testimoni'],
+            CustomerReviews::class => ['media', 'Ulasan pembeli per produk: kandidat dari chat, persetujuan, izin pembeli, dan kiriman oleh CS atau AI. Bawaan mati.', 'review ulasan testimoni testi pembeli puas foto pelanggan'],
             MediaFolderResource::class => ['media', 'Kelompokkan isi Pustaka media ke dalam folder.', 'folder kelompok media'],
         ];
     }

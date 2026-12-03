@@ -13,6 +13,7 @@ use App\Automation\StageAutomation;
 use App\Automation\StageAutomationSettings;
 use App\Catalog\ProductMatcher;
 use App\Enums\MessageStatus;
+use App\Enums\Role;
 use App\Filament\Concerns\NotifiesShipmentFormErrors;
 use App\Filament\Resources\Leads\LeadResource;
 use App\Filament\Resources\MediaAssets\MediaAssetResource;
@@ -22,6 +23,7 @@ use App\Filament\Support\ShipmentActions;
 use App\FollowUps\PropertyFollowUps;
 use App\Media\Library;
 use App\Models\AiDraft;
+use App\Models\CustomerReview;
 use App\Models\Lead;
 use App\Models\MediaAsset;
 use App\Models\MediaFolder;
@@ -30,6 +32,11 @@ use App\Models\WaConversation;
 use App\Models\WaTemplate;
 use App\Payments\PaymentInstructions;
 use App\Regions\RegionDirectory;
+use App\Reviews\ChatPicture;
+use App\Reviews\ReviewCandidates;
+use App\Reviews\ReviewSender;
+use App\Reviews\ReviewSettings;
+use App\Reviews\ReviewText;
 use App\Shipping\Buyers\BuyerRisk;
 use App\Shipping\CourierChoice;
 use App\Shipping\Regions;
@@ -46,6 +53,7 @@ use App\WhatsApp\RouteSelector;
 use App\WhatsApp\WhatsAppException;
 use BackedEnum;
 use Filament\Actions\Action;
+use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
@@ -56,6 +64,7 @@ use Filament\Pages\Page;
 use Filament\Support\Enums\Size;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Url;
 
 /**
@@ -505,6 +514,108 @@ class Inbox extends Page
     public function createShipmentAction(): Action
     {
         return ShipmentActions::create(fn () => $this->current()?->lead)->size('sm');
+    }
+
+    /** Review Pelanggan (Prompt AG): this message as a review (photo, video, quote, or a chat picture of chosen messages). */
+    public function makeReviewAction(): Action
+    {
+        return Action::make('makeReview')->label('Jadikan review')
+            ->modalHeading('Jadikan review pelanggan')
+            ->modalDescription(fn () => 'Nama, nomor HP, alamat, dan resi disembunyikan otomatis. '.(app(CurrentTenant::class)->roleOf(auth()->user()) === Role::Admin
+                ? 'Review langsung Disetujui; kirim setelah pembeli mengizinkan.' : 'Review masuk sebagai Kandidat untuk disetujui admin.'))
+            ->modalSubmitActionLabel('Simpan review')
+            ->fillForm(function (array $arguments) {
+                $message = $this->current()?->messages()->find($arguments['message'] ?? 0);
+                $lead = $this->current()?->lead;
+
+                return ['kind' => match ($message?->type) {
+                    'image' => CustomerReview::PHOTO, 'video' => CustomerReview::VIDEO, default => CustomerReview::QUOTE
+                },
+                    'messages' => $message ? [$message->getKey()] : [], 'property_id' => $lead?->property_id, 'variant' => $lead?->variant];
+            })
+            ->schema(fn (array $arguments) => [
+                Select::make('kind')->label('Bentuk review')->required()->live()
+                    ->options(fn () => match ($this->current()?->messages()->find($arguments['message'] ?? 0)?->type) {
+                        'image' => [CustomerReview::PHOTO => 'Foto', CustomerReview::CHAT => 'Gambar chat (pesan pilihan)'],
+                        'video' => [CustomerReview::VIDEO => 'Video', CustomerReview::CHAT => 'Gambar chat (pesan pilihan)'],
+                        default => [CustomerReview::QUOTE => 'Kutipan teks', CustomerReview::CHAT => 'Gambar chat (pesan pilihan)'],
+                    }),
+                CheckboxList::make('messages')->label('Pesan yang masuk ke gambar')
+                    ->visible(fn ($get) => $get('kind') === CustomerReview::CHAT)->required(fn ($get) => $get('kind') === CustomerReview::CHAT)
+                    ->options(fn () => $this->current()?->messages()->latest('id')->limit(30)->get()->reverse()
+                        ->mapWithKeys(fn ($m) => [$m->getKey() => ($m->direction === 'in' ? 'Pembeli: ' : 'Toko: ').Str::limit(ReviewText::mask(
+                            $m->type === 'text' ? (string) $m->body : trim(ChatPicture::mediaLabel($m->type).' '.$m->body), $this->current()?->lead), 90)])->all() ?? []),
+                Select::make('property_id')->label('Produk')->required()->searchable()->options(fn () => Property::query()->orderBy('name')->pluck('name', 'id')->all()),
+                TextInput::make('variant')->label('Varian / warna (opsional)')->maxLength(120),
+            ])
+            ->action(function (array $data, array $arguments) {
+                $conversation = $this->current();
+                $lead = $conversation?->lead;
+                $message = $conversation?->messages()->find($arguments['message'] ?? 0);
+
+                if ($lead === null || $message === null || ! ReviewSettings::enabled()) {
+                    return;
+                }
+
+                $admin = app(CurrentTenant::class)->roleOf(auth()->user()) === Role::Admin;
+                $kind = (string) $data['kind'];
+                $ids = $kind === CustomerReview::CHAT ? array_map('intval', (array) $data['messages']) : [$message->getKey()];
+                $path = $kind === CustomerReview::CHAT
+                    ? ChatPicture::draw($conversation->messages()->whereKey($ids)->orderBy('id')->get(), $lead, (string) app(CurrentTenant::class)->get()->name, (int) app(CurrentTenant::class)->id())
+                    : null;
+                $review = CustomerReview::query()->create([
+                    'lead_id' => $lead->getKey(), 'property_id' => $data['property_id'], 'variant' => $data['variant'] ?: null, 'kind' => $kind,
+                    'path' => $path, 'original_name' => $path ? 'review-chat.png' : null,
+                    'quote' => in_array($kind, [CustomerReview::QUOTE, CustomerReview::PHOTO, CustomerReview::VIDEO], true) && filled($message->body) ? ReviewText::mask((string) $message->body, $lead) : null,
+                    'message_ids' => $ids, 'source' => 'inbox', 'status' => $admin ? CustomerReview::APPROVED : CustomerReview::CANDIDATE,
+                    'approved_by' => $admin ? auth()->id() : null, 'approved_at' => $admin ? now() : null, 'created_by' => auth()->id(),
+                ]);
+                ReviewCandidates::copyFile($review, $message);
+                Notification::make()->title($admin ? 'Review disimpan (Disetujui)' : 'Review disimpan sebagai Kandidat')
+                    ->body('Minta izin pembeli di Review Pelanggan sebelum dikirim.')->success()->send();
+            });
+    }
+
+    /** Sends an approved review the buyer allowed (Review Pelanggan) to this chat. */
+    public function sendReviewAction(): Action
+    {
+        return Action::make('sendReview')->label('Kirim review pelanggan')->icon(Heroicon::OutlinedStar)->size('sm')
+            ->visible(fn () => ReviewSettings::enabled() && ($d = $this->decision()) && $d->canSend() && ! $d->isPaid() && CustomerReview::query()->sendable()->exists())
+            ->modalHeading('Kirim review pelanggan')
+            ->modalDescription('Hanya review yang sudah disetujui dan diizinkan pembelinya. Isinya dikirim apa adanya.')
+            ->modalSubmitActionLabel('Kirim')
+            ->schema([
+                Select::make('review_id')->label('Review')->required()->searchable()
+                    ->default(fn () => ReviewSender::candidates($this->current()?->lead?->property, $this->current()?->lead?->variant)->first()?->getKey())
+                    ->options(fn () => CustomerReview::query()->sendable()->with('product')->latest('id')->limit(100)->get()
+                        ->filter(fn (CustomerReview $r) => $r->kind === CustomerReview::QUOTE || $r->sendsAsFile())
+                        ->mapWithKeys(fn (CustomerReview $r) => [$r->getKey() => $r->label().($r->quote ? ' · '.Str::limit((string) $r->quote, 50) : '')])->all()),
+            ])
+            ->action(function (array $data) {
+                $conversation = $this->current();
+                $review = CustomerReview::query()->find($data['review_id'] ?? 0);
+
+                try {
+                    if ($conversation === null || $review === null) {
+                        throw new WhatsAppException('Pilih review dulu.');
+                    }
+
+                    $message = app(ReviewSender::class)->send($conversation, auth()->user(), $review, PropertyFollowUps::AGENT_ORIGIN);
+                } catch (WhatsAppException $e) {
+                    Notification::make()->title($e->getMessage())->danger()->send();
+
+                    return;
+                }
+
+                if ($message->status === MessageStatus::Failed) {
+                    Notification::make()->title('Review gagal terkirim')->body($message->error)->danger()->send();
+
+                    return;
+                }
+
+                $conversation->pauseAiFor(AiSettings::of(app(CurrentTenant::class)->get())->agentPauseSeconds());
+                Notification::make()->title('Review terkirim')->success()->send();
+            });
     }
 
     public function approveRiskAction(): Action

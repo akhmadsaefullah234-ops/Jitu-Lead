@@ -37,7 +37,7 @@ final class AiSettings
     ];
 
     /** Kept as they are when the settings form is saved: they are switched by their own buttons. */
-    public const KEPT = ['playbook', 'auto_gate', 'auto_eval', 'cod_check'];
+    public const KEPT = ['playbook', 'auto_gate', 'auto_eval', 'cod_check', 'reviews', 'reviews_ai'];
 
     /**
      * What a NEW property agency starts with (IndustryTemplate::fill): WhatsApp format, the guard with the suggested

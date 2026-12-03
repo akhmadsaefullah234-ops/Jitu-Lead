@@ -23,6 +23,7 @@ use App\Models\WaChannel;
 use App\Models\WaConversation;
 use App\Models\WaMessage;
 use App\Push\Alerts;
+use App\Reviews\ReviewCandidates;
 use App\Store\CodConfirmation;
 use App\Support\CurrentTenant;
 use App\Tracking\PipelineConversions;
@@ -284,6 +285,13 @@ class HandleInboundWhatsApp
             app(StageAutomation::class)->inbound($lead, $message);
             app(PropertyStageAutomation::class)->inbound($lead, $message);
             app(DigitalStageAutomation::class)->inbound($lead, $message);
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        try {
+            // Review Pelanggan (off unless switched on): praise or a photo from a buyer whose parcel arrived becomes a candidate.
+            app(ReviewCandidates::class)->inbound($lead, $message);
         } catch (Throwable $e) {
             report($e);
         }

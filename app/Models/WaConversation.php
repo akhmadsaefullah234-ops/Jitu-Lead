@@ -31,6 +31,7 @@ class WaConversation extends Model
         return [
             'last_inbound_at' => 'datetime',
             'ad_entry_at' => 'datetime',
+            'reviews_sent_at' => 'datetime',
             'free_window_ends_at' => 'datetime',
             'last_message_at' => 'datetime',
             'ai_paused_until' => 'datetime',

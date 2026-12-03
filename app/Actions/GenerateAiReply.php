@@ -50,6 +50,8 @@ use App\Models\User;
 use App\Models\WaConversation;
 use App\Models\WaMessage;
 use App\Payments\PaymentInstructions;
+use App\Reviews\ReviewSender;
+use App\Reviews\ReviewText;
 use App\Shipping\CourierChoice;
 use App\Shipping\Shipments\StatusNotices;
 use App\Shipping\ShippingQuote;
@@ -120,6 +122,11 @@ class GenerateAiReply
 
     /** Marks a message the AI sent by itself, so a ping-pong with another bot can be seen. */
     public const AI_ORIGIN = 'ai';
+
+    /** Told to the model when approved reviews of the product will follow its answer (App\Reviews\ReviewSender). */
+    public const REVIEWS_NOTE = 'REVIEW PELANGGAN: pembeli ragu soal produk. Jawab pertanyaannya jujur dan singkat dari data yang ada. Setelah jawabanmu sistem mengirim %d ulasan asli '
+        .'pembeli lain apa adanya; cukup tutup dengan satu kalimat seperti "Ini ulasan dari pembeli kami ya kak 😊". Jangan mengarang ulasan, nama pembeli, jumlah pembeli, rating, '
+        .'atau angka kepuasan, dan jangan menjanjikan ulasan lain.';
 
     /** Tokens and tool rounds an answer may use: a form order (summary, cek_ongkir, catat_pesanan) needs room. */
     public const MAX_TOKENS = 2048;
@@ -480,6 +487,17 @@ class GenerateAiReply
                 $notes[] = MediaRequest::NOTE;
             }
         }
+        // Review Pelanggan (Prompt AG, off unless switched on): a doubting buyer gets up to two real, approved and
+        // allowed reviews of the product, once per conversation, after the answer. Never for a complaint.
+        $reviews = [];
+
+        if ($retail && ! $ack && ReviewText::doubt($text) && ! ReviewText::complaint($text)) {
+            $reviews = ReviewSender::pickForAi($conversation, $products->product(), $lead?->variant);
+
+            if ($reviews !== []) {
+                $notes[] = sprintf(self::REVIEWS_NOTE, count($reviews));
+            }
+        }
         $tools = [...($admin === null ? $shop?->definitions() ?? [] : []), ...($property?->definitions() ?? []), ...($digital?->definitions() ?? []), ...ReplySignals::definitions()];
         $retry = null;
 
@@ -737,6 +755,10 @@ class GenerateAiReply
             // Asked for a photo and the answer attached none and gave no link: the product's own photo goes with it.
             if ($media !== null && $assetIds === [] && $media['ids'] !== [] && ! preg_match('~https?://~i', $answer)) {
                 $assetIds = $media['ids'];
+            }
+
+            if ($reviews !== []) {
+                $actions[] = ['type' => 'reviews', 'review_ids' => $reviews];
             }
 
             if ($answer === '') {
@@ -1296,6 +1318,20 @@ class GenerateAiReply
     public function applyActions(Lead $lead, array $actions, User $actor, string $by): array
     {
         foreach ($actions as $i => $action) {
+            // Review Pelanggan: the approved reviews go after the answer, checked again (App\Reviews\ReviewSender).
+            if (($action['type'] ?? null) === 'reviews' && ! ($action['applied'] ?? false)) {
+                $actions[$i]['applied'] = true;
+                $conversation = $lead->conversation()->first();
+
+                try {
+                    $actions[$i]['outcome'] = $conversation === null ? ['status' => 'gagal', 'pesan' => 'Tidak ada percakapan.']
+                        : app(ReviewSender::class)->forAi($conversation, $actor, array_map('intval', (array) ($action['review_ids'] ?? [])), $by === 'AI' ? self::AI_ORIGIN : 'agent');
+                } catch (Throwable $e) {
+                    report($e);
+                    $actions[$i]['outcome'] = ['status' => 'gagal', 'pesan' => $e->getMessage()];
+                }
+            }
+
             if (($action['type'] ?? null) === 'product' && ! ($action['applied'] ?? false)) {
                 $actions[$i]['applied'] = true;
                 $actions[$i]['outcome'] = $this->applyProduct($lead->refresh(), (array) ($action['product_ids'] ?? []), $by);
