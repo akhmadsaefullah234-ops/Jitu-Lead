@@ -100,7 +100,8 @@ class PickupFailedTabTest extends TestCase
         $this->parcel($this->lead('Menunggu Jemput'));
 
         $this->assertSame([$unprinted->id, $printed->id], $this->ids('pickup_failed'));
-        $this->assertSame([$delivery->id, $returning->id, $refused->id, $label->id], $this->ids('action'), 'Other problems stay in Perlu tindakan.');
+        $this->assertSame([$refused->id, $label->id], $this->ids('action'), 'Other problems stay in Perlu tindakan.');
+        $this->assertSame([$delivery->id, $returning->id], $this->ids('delivery_failed'), 'Failed deliveries have their own tab (Prompt V).');
         $this->assertNotContains($final->id, $this->ids('pickup_failed'));
         $this->assertNotContains($cancelled->id, $this->ids('pickup_failed'));
         $this->assertSame([], array_intersect($this->ids('pickup_failed'), $this->ids('printed')));
@@ -112,7 +113,7 @@ class PickupFailedTabTest extends TestCase
         $this->assertSame('Gagal dijemput', $tabs['pickup_failed']->getLabel());
         $this->assertEquals(2, $tabs['pickup_failed']->getBadge());
         $this->assertSame('danger', $tabs['pickup_failed']->getBadgeColor());
-        $this->assertEquals(4, $tabs['action']->getBadge());
+        $this->assertEquals(2, $tabs['action']->getBadge());
     }
 
     public function test_the_oldest_failure_comes_first_counted_from_the_start_of_the_current_failure(): void

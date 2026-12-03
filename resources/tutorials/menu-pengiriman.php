@@ -9,7 +9,7 @@ return [
     'intro' => '<p>Semua kiriman yang dibuat lewat penyedia pengiriman. Menu ini tampil bila akun sudah terhubung ke Everpro.</p>',
     'steps' => [
         [
-            'text' => 'Buka <b>Pengiriman</b>. Tab yang tersedia: Menunggu resi, Menunggu saldo, <b>Belum dicetak</b> (terbuka pertama, resi terlama di atas), Sudah dicetak menunggu dijemput, <b>Gagal dijemput</b>, Dalam perjalanan, Perlu tindakan, Selesai, dan Dibatalkan.',
+            'text' => 'Buka <b>Pengiriman</b>. Tab yang tersedia: Menunggu resi, Menunggu saldo, <b>Belum dicetak</b> (terbuka pertama, resi terlama di atas), Sudah dicetak menunggu dijemput, <b>Gagal dijemput</b>, Dalam perjalanan, <b>Gagal dikirim</b>, Perlu tindakan, Selesai, dan Dibatalkan.',
             'alt' => 'Halaman Kiriman dengan tab Menunggu resi, Belum dicetak, Dalam perjalanan, Perlu tindakan',
             'shot' => ['page' => 'kiriman', 'highlight' => ['.fi-tabs']],
         ],
@@ -55,12 +55,24 @@ return [
                 'highlight' => ['.fi-modal-window:visible .fi-modal-content']],
         ],
         [
-            'text' => 'Tab <b>Perlu tindakan</b> berisi paket gagal antar, retur, label gagal, dan resi gagal. Bila label gagal diambil, klik <b>Ambil ulang label</b> di baris itu.',
-            'alt' => 'Tab Perlu tindakan berisi kiriman gagal antar',
+            'text' => 'Tab <b>Gagal dikirim</b> (angka merah) berisi paket yang kurirnya gagal mengantar atau sedang dikembalikan ke toko. Yang paling lama gagal ada di atas. Tiap baris menunjukkan nomor HP pembeli (klik untuk <b>Buka chat</b>), resi, kurir, COD atau total, <b>Alasan kurir terakhir</b>, jumlah <b>Percobaan antar</b>, <b>Gagal antar sejak</b> (tanggal dan sudah berapa hari), status <b>Follow up otomatis</b>, dan <b>Catatan CS terakhir</b>. Paket keluar sendiri dari tab ini begitu diterima, sudah kembali ke toko, atau dibatalkan.',
+            'alt' => 'Tab Gagal dikirim dengan kolom nomor HP, alasan kurir, percobaan antar, dan follow up otomatis',
+            'shot' => ['page' => 'kiriman', 'steps' => [['click' => '.fi-tabs-item:has-text("Gagal dikirim")'], ['wait' => 800]], 'mobile' => true,
+                'highlight' => ['.fi-tabs-item:has-text("Gagal dikirim")', '.fi-ta-row >> nth=0']],
+        ],
+        [
+            'text' => 'Setelah menghubungi pembeli, klik <b>Catat tindak lanjut</b> di baris itu: pilih Antar ulang diminta, Alamat diperbarui, Pembeli menolak, atau Tidak bisa dihubungi, lalu <b>Penyebab gagal/retur</b> (Kesalahan pembeli, Kesalahan kurir, Alamat, Lainnya) dan catatan. Catatan ini hanya disimpan di JITU LEAD, tidak mengirim pesan ke pembeli. <b>Salin data untuk kurir</b> menyiapkan resi, penerima, nomor HP, alamat, alasan kurir, dan tindak lanjut untuk ditempel ke kurir atau penyedia; untuk beberapa paket, centang barisnya lalu pilih <b>Tindakan > Salin data untuk kurir (terpilih)</b>.',
+            'alt' => 'Jendela Catat tindak lanjut dengan pilihan tindak lanjut, penyebab, dan catatan',
+            'shot' => ['page' => 'kiriman', 'steps' => [['click' => '.fi-tabs-item:has-text("Gagal dikirim")'], ['wait' => 800], ['click' => '.fi-ta-row >> nth=0 >> button:has-text("Catat tindak lanjut")'], ['waitFor' => '.fi-modal-window:visible']],
+                'highlight' => ['.fi-modal-window:visible .fi-modal-content']],
+        ],
+        [
+            'text' => 'Tab <b>Perlu tindakan</b> berisi resi gagal dibuat, label gagal diambil, dan paket yang sudah kembali ke toko. Bila label gagal diambil, klik <b>Ambil ulang label</b> di baris itu.',
+            'alt' => 'Tab Perlu tindakan',
             'shot' => ['page' => 'kiriman', 'steps' => [['click' => '.fi-tabs-item:has-text("Perlu tindakan")'], ['wait' => 500]],
-                'highlight' => ['.fi-tabs-item:has-text("Perlu tindakan")', '.fi-ta-row >> nth=0']],
+                'highlight' => ['.fi-tabs-item:has-text("Perlu tindakan")']],
         ],
     ],
     'tips' => ['Cari berdasarkan nama, HP, atau nomor resi. Filter tersedia untuk tanggal resi, kurir, cara bayar (COD atau transfer), dan produk.'],
-    'perhatian' => ['Jemput ulang belum bisa diminta dari JITU LEAD: minta lewat dashboard penyedia atau kurir. Paket keluar sendiri dari tab Gagal dijemput begitu kurir mengambilnya atau kirimannya dibatalkan.', 'Tautan PDF berlaku 1 jam. Label tiap paket disimpan 90 hari, dan PDF cetakan di Riwayat cetak 30 hari.'],
+    'perhatian' => ['Jemput ulang dan antar ulang belum bisa diminta dari JITU LEAD: minta lewat dashboard penyedia atau kurir. Paket keluar sendiri dari tab Gagal dijemput begitu kurir mengambilnya atau kirimannya dibatalkan.', 'Tautan PDF berlaku 1 jam. Label tiap paket disimpan 90 hari, dan PDF cetakan di Riwayat cetak 30 hari.'],
 ];

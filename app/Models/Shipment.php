@@ -9,8 +9,10 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * One parcel booked with a courier aggregator for a lead (App\Shipping\Shipments\Shipments). client_order_no is
@@ -21,7 +23,7 @@ use Illuminate\Support\Carbon;
 #[Fillable(['lead_id', 'provider', 'client_order_no', 'sequence', 'order_id', 'awb', 'courier', 'rate_code', 'state', 'status', 'raw_status', 'status_reason',
     'is_cod', 'cod_amount', 'price', 'charged', 'weight_grams', 'label_url', 'request', 'events', 'error', 'attempts', 'awb_notified_at', 'tracked_at', 'final_at', 'cancelled_at',
     'provider_order_no', 'cod_fee', 'cod_disbursement', 'cashback', 'source', 'track_failures', 'untrackable_at', 'linked_at', 'label_path', 'label_saved_at', 'label_attempts', 'label_failed_at', 'printed_at', 'printed_by',
-    'print_count', 'automatic', 'balance_wait_at', 'balance_needed'])]
+    'print_count', 'automatic', 'balance_wait_at', 'balance_needed', 'return_cause', 'return_cause_at', 'return_cause_by', 'cs_outcome', 'cs_note', 'cs_noted_at', 'cs_noted_by'])]
 class Shipment extends Model
 {
     use BelongsToTenant;
@@ -57,6 +59,7 @@ class Shipment extends Model
             'untrackable_at' => 'datetime', 'linked_at' => 'datetime', 'label_saved_at' => 'datetime', 'label_failed_at' => 'datetime',
             'printed_at' => 'datetime', 'automatic' => 'boolean', 'balance_wait_at' => 'datetime', 'balance_needed' => 'integer',
             'cod_fee' => 'integer', 'cod_disbursement' => 'integer', 'cashback' => 'integer', 'pickup_failed_at' => 'datetime',
+            'delivery_failed_at' => 'datetime', 'return_cause_at' => 'datetime', 'cs_noted_at' => 'datetime',
         ];
     }
 
@@ -71,7 +74,120 @@ class Shipment extends Model
                     ?? ($shipment->getOriginal('status') === ShipmentStatus::PICKUP_FAILED ? $shipment->getOriginal('pickup_failed_at') : null)
                     ?? now();
             }
+
+            // delivery_failed_at: the first failed delivery of the parcel, while it is failed, coming back or back.
+            if (! in_array($shipment->status, self::DELIVERY_PROBLEM, true)) {
+                $shipment->delivery_failed_at = null;
+            } elseif ($shipment->isDirty(['status', 'events']) || $shipment->delivery_failed_at === null) {
+                $shipment->delivery_failed_at = self::deliveryFailedSince((array) $shipment->events)
+                    ?? (in_array($shipment->getOriginal('status'), self::DELIVERY_PROBLEM, true) ? $shipment->getOriginal('delivery_failed_at') : null)
+                    ?? now();
+            }
         });
+    }
+
+    /** Courier statuses of a parcel that did not reach the buyer: failed, coming back, back at the shop. */
+    public const DELIVERY_PROBLEM = [ShipmentStatus::DELIVERY_FAILED, ShipmentStatus::RETURNING, ShipmentStatus::RETURNED];
+
+    /** Why a delivery failed or came back (Catat tindak lanjut). A courier's fault never counts against the buyer. */
+    public const CAUSE_BUYER = 'buyer';
+
+    public const CAUSE_COURIER = 'courier';
+
+    public const CAUSE_ADDRESS = 'address';
+
+    public const CAUSE_OTHER = 'other';
+
+    public const RETURN_CAUSES = [
+        self::CAUSE_BUYER => 'Kesalahan pembeli',
+        self::CAUSE_COURIER => 'Kesalahan kurir',
+        self::CAUSE_ADDRESS => 'Alamat',
+        self::CAUSE_OTHER => 'Lainnya',
+    ];
+
+    /** What CS did about a failed delivery (Catat tindak lanjut), and the cause it suggests. */
+    public const CS_OUTCOMES = [
+        'redeliver' => 'Antar ulang diminta',
+        'address_updated' => 'Alamat diperbarui',
+        'refused' => 'Pembeli menolak',
+        'unreachable' => 'Tidak bisa dihubungi',
+    ];
+
+    public const OUTCOME_CAUSE = [
+        'address_updated' => self::CAUSE_ADDRESS,
+        'refused' => self::CAUSE_BUYER,
+        'unreachable' => self::CAUSE_BUYER,
+    ];
+
+    /**
+     * When the courier first failed to deliver this parcel: the first delivery_failed (or returning) event. A
+     * new attempt that fails again keeps the first date, so "lama gagal" counts from the first failure.
+     *
+     * @param  list<array{at?: string, status?: ?string}>  $events
+     */
+    public static function deliveryFailedSince(array $events): ?Carbon
+    {
+        $first = collect($events)->filter(fn ($e) => is_array($e) && filled($e['at'] ?? null)
+            && in_array($e['status'] ?? null, [ShipmentStatus::DELIVERY_FAILED, ShipmentStatus::RETURNING], true))
+            ->sortBy('at')->first();
+
+        return $first === null ? null : Carbon::parse($first['at'])->setTimezone(config('app.timezone'));
+    }
+
+    /**
+     * Fills delivery_failed_at of failed, returning and returned parcels that have none (the migration of Prompt V),
+     * from their events, else when they were last tracked or updated. Raw queries: no hook, no timestamps touched.
+     */
+    public static function backfillDeliveryFailedAt(): int
+    {
+        $count = 0;
+
+        DB::table('shipments')->whereIn('status', self::DELIVERY_PROBLEM)->whereNull('delivery_failed_at')->orderBy('id')
+            ->each(function (object $row) use (&$count) {
+                $at = self::deliveryFailedSince(json_decode((string) $row->events, true) ?: []) ?? $row->tracked_at ?? $row->updated_at;
+                $count += DB::table('shipments')->where('id', $row->id)->update(['delivery_failed_at' => $at]);
+            });
+
+        return $count;
+    }
+
+    /** Failed delivery attempts: each move into delivery_failed in the events (at least 1 while failed). */
+    public function deliveryAttempts(): int
+    {
+        $count = 0;
+        $previous = null;
+
+        foreach (collect((array) $this->events)->filter(fn ($e) => is_array($e) && ($e['status'] ?? null) !== null)->sortBy(fn ($e) => $e['at'] ?? '') as $event) {
+            if ($event['status'] === ShipmentStatus::DELIVERY_FAILED && $previous !== ShipmentStatus::DELIVERY_FAILED) {
+                $count++;
+            }
+            $previous = $event['status'];
+        }
+
+        return max($count, in_array($this->status, self::DELIVERY_PROBLEM, true) ? 1 : 0);
+    }
+
+    /** The courier's last word on the failed delivery: the status reason, else the newest failed/returning event's text. */
+    public function deliveryFailedReason(): ?string
+    {
+        if (filled($this->status_reason)) {
+            return (string) $this->status_reason;
+        }
+
+        $event = collect((array) $this->events)->filter(fn ($e) => is_array($e) && in_array($e['status'] ?? null, self::DELIVERY_PROBLEM, true) && filled($e['description'] ?? null))
+            ->sortBy(fn ($e) => $e['at'] ?? '')->last();
+
+        return $event['description'] ?? null;
+    }
+
+    public function parcelFollowUp(): HasOne
+    {
+        return $this->hasOne(ParcelFollowUp::class);
+    }
+
+    public function csNoter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'cs_noted_by');
     }
 
     /**
@@ -234,6 +350,7 @@ class Shipment extends Model
         'printed' => 'Sudah dicetak, menunggu dijemput',
         'pickup_failed' => 'Gagal dijemput',
         'transit' => 'Dalam perjalanan',
+        'delivery_failed' => 'Gagal dikirim',
         'action' => 'Perlu tindakan',
         'done' => 'Selesai',
         'cancelled' => 'Dibatalkan',
@@ -253,8 +370,11 @@ class Shipment extends Model
                 ->whereIn('status', [ShipmentStatus::PICKED_UP, ShipmentStatus::IN_TRANSIT, ShipmentStatus::OUT_FOR_DELIVERY]),
             'awaiting' => $query->whereIn('state', [self::PENDING, self::ORDERED])->whereNull('error'),
             'balance' => $query->whereIn('state', [self::PENDING, self::ORDERED])->whereNotNull('balance_wait_at')->whereNull('awb'),
-            // Failed pickups have their own tab, so they are not counted twice here (actionNeeded() still counts them).
-            'action' => $this->scopeActionNeeded($query)->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', ShipmentStatus::PICKUP_FAILED)),
+            // Failed pickups and failed deliveries have their own tabs, so they are not counted twice here
+            // (actionNeeded() still counts them). Null-safe: a parcel without a status stays.
+            'action' => $this->scopeActionNeeded($query)->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', ShipmentStatus::PICKUP_FAILED))
+                ->where(fn ($q) => $q->whereNull('status')->orWhereNotIn('status', self::DELIVERY_FAILED_TAB)->orWhereNotNull('final_at')->orWhere('state', '!=', self::SHIPPED)),
+            'delivery_failed' => $query->where('state', self::SHIPPED)->whereNull('final_at')->whereIn('status', self::DELIVERY_FAILED_TAB),
             'pickup_failed' => $query->where('state', self::SHIPPED)->whereNull('final_at')->where('status', ShipmentStatus::PICKUP_FAILED),
             'done' => $query->where('status', ShipmentStatus::DELIVERED),
             'cancelled' => $query->where('state', self::CANCELLED),
@@ -265,7 +385,7 @@ class Shipment extends Model
     /**
      * Everything a person has to act on: refused or stuck resi, a courier status of ShipmentStatus::ACTION (failed
      * pickups included), a label that could not be fetched. The shipping summary, daily report and their warnings
-     * count this; the "Perlu tindakan" tab is this without the "Gagal dijemput" tab.
+     * count this; the "Perlu tindakan" tab is this without the "Gagal dijemput" and "Gagal dikirim" tabs.
      */
     public function scopeActionNeeded(Builder $query): Builder
     {
@@ -273,6 +393,15 @@ class Shipment extends Model
             ->orWhere(fn ($q) => $q->whereIn('state', [self::PENDING, self::ORDERED])->whereNotNull('error'))
             ->orWhereIn('status', ShipmentStatus::ACTION)
             ->orWhere(fn ($q) => $q->where('state', self::SHIPPED)->whereNull('printed_at')->whereNull('label_path')->whereNotNull('label_failed_at')));
+    }
+
+    /** Statuses of the "Gagal dikirim" tab (while not final). */
+    public const DELIVERY_FAILED_TAB = [ShipmentStatus::DELIVERY_FAILED, ShipmentStatus::RETURNING];
+
+    /** Failed deliveries, the oldest failure first. */
+    public function scopeOldestDeliveryFailure(Builder $query): Builder
+    {
+        return $query->orderBy('delivery_failed_at')->orderBy('id');
     }
 
     /** Failed pickups, the oldest failure first. */

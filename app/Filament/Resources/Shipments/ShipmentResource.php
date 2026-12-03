@@ -13,8 +13,10 @@ use App\Models\Property;
 use App\Models\Shipment;
 use App\Models\StockReservation;
 use App\Shipping\Carriers\ShipmentStatus;
+use App\Shipping\Shipments\DeliveryFailures;
 use App\Shipping\Shipments\LabelSheet;
 use App\Shipping\Shipments\LabelStore;
+use App\Shipping\Shipments\LinkPayment;
 use App\Shipping\Shipments\ProviderLocations;
 use App\Shipping\Shipments\Shipments;
 use App\Store\Stock;
@@ -27,6 +29,7 @@ use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
@@ -162,7 +165,8 @@ class ShipmentResource extends Resource
         return $table
             // A buyer's "0812 3456 7890" is one phone number, not three words.
             ->splitSearchTerms(false)
-            ->modifyQueryUsing(fn (Builder $query) => $query->with(['lead:id,name,phone,variant,quantity,order_items,property_id,owner_id', 'lead.property:id,name', 'printer:id,name']))
+            ->modifyQueryUsing(fn (Builder $query, $livewire) => $query->with(['lead:id,name,phone,variant,quantity,order_items,property_id,owner_id,shipping_address,shipping_address_parts,deal_value,shipping_cost', 'lead.property:id,name', 'printer:id,name'])
+                ->when(self::onDeliveryFailedTab($livewire ?? null), fn (Builder $q) => $q->with('parcelFollowUp')))
             ->columns([
                 TextColumn::make('created_at')->label('Tanggal resi')->dateTime('d M H:i')->timezone($tz())->sortable(),
                 TextColumn::make('lead.name')->label('Pembeli')
@@ -178,12 +182,38 @@ class ShipmentResource extends Resource
                 TextColumn::make('pickup_reason')->label('Alasan kurir')->placeholder('-')->wrap()
                     ->visible(fn ($livewire) => self::onPickupFailedTab($livewire))
                     ->state(fn (Shipment $r) => $r->pickupFailedReason()),
+                // Only on "Gagal dikirim" (Prompt V): the phone that opens the chat, since when and how often the courier
+                // failed, its last reason, the automatic follow-up, and what CS last noted.
+                TextColumn::make('lead.phone')->label('No. HP')->placeholder('-')
+                    ->visible(fn ($livewire) => self::onDeliveryFailedTab($livewire))
+                    ->url(fn (Shipment $r) => $r->lead ? Inbox::getUrl(['lead' => $r->lead_id]) : null)
+                    ->description('Buka chat')->icon(Heroicon::OutlinedChatBubbleLeftRight),
+                TextColumn::make('delivery_failed_at')->label('Gagal antar sejak')->placeholder('-')
+                    ->visible(fn ($livewire) => self::onDeliveryFailedTab($livewire))
+                    ->state(fn (Shipment $r) => $r->delivery_failed_at?->timezone($tz())->translatedFormat('d M Y H:i'))
+                    ->description(fn (Shipment $r) => $r->delivery_failed_at ? self::daysAgo($r->delivery_failed_at, $tz()) : null)
+                    ->color('danger')->weight('bold'),
+                TextColumn::make('delivery_attempts')->label('Percobaan antar')
+                    ->visible(fn ($livewire) => self::onDeliveryFailedTab($livewire))
+                    ->state(fn (Shipment $r) => $r->deliveryAttempts().'x')
+                    ->description(fn (Shipment $r) => $r->status === ShipmentStatus::RETURNING ? 'sedang dikembalikan' : null),
+                TextColumn::make('delivery_reason')->label('Alasan kurir terakhir')->placeholder('-')->wrap()
+                    ->visible(fn ($livewire) => self::onDeliveryFailedTab($livewire))
+                    ->state(fn (Shipment $r) => $r->deliveryFailedReason()),
+                TextColumn::make('follow_up')->label('Follow up otomatis')->wrap()
+                    ->visible(fn ($livewire) => self::onDeliveryFailedTab($livewire))
+                    ->state(fn (Shipment $r) => DeliveryFailures::followUpStatus($r)),
+                TextColumn::make('cs_note')->label('Catatan CS terakhir')->placeholder('Belum ada')->wrap()
+                    ->visible(fn ($livewire) => self::onDeliveryFailedTab($livewire))
+                    ->state(fn (Shipment $r) => DeliveryFailures::lastNote($r))
+                    ->description(fn (Shipment $r) => $r->cs_noted_at?->timezone($tz())->translatedFormat('d M H:i')),
                 TextColumn::make('items')->label('Produk')->state(fn (Shipment $r) => self::items($r))->wrap(),
                 MobileDetails::secondary(TextColumn::make('courier'))->label('Kurir')->toggleable(),
                 TextColumn::make('awb')->label('Nomor resi')->searchable(['awb', 'provider_order_no'])->copyable()->copyMessage('Nomor resi disalin')->placeholder('-')
                     ->description(fn (Shipment $r) => filled($r->provider_order_no) ? 'No. order Everpro: '.$r->provider_order_no : null),
                 TextColumn::make('is_cod')->label('Bayar')->state(fn (Shipment $r) => $r->is_cod ? 'COD '.$rp($r->cod_amount) : 'Transfer')
-                    ->badge()->color(fn (Shipment $r) => $r->is_cod ? 'warning' : 'gray'),
+                    ->badge()->color(fn (Shipment $r) => $r->is_cod ? 'warning' : 'gray')
+                    ->description(fn (Shipment $r, $livewire) => ! $r->is_cod && $r->lead && self::onDeliveryFailedTab($livewire) && ($t = LinkPayment::leadTotal($r->lead)) ? 'Total '.$rp($t) : null),
                 MobileDetails::secondary(TextColumn::make('fees'))->label('Biaya')->toggleable()
                     ->state(fn (Shipment $r) => self::fees($r))->placeholder('-')->listWithLineBreaks(),
                 TextColumn::make('status')->label('Status')->badge()
@@ -197,7 +227,8 @@ class ShipmentResource extends Resource
                         default => 'info',
                     })
                     ->description(fn (Shipment $r) => $r->waitingBalance() ? $r->error : (($t = self::statusTime($r)) ? $t->timezone($tz())->format('d M H:i') : null)),
-                MobileDetails::secondary(TextColumn::make('location'))->label('Lokasi '.config('carriers.labels.everpro'))->toggleable()->badge()
+                MobileDetails::secondary(TextColumn::make('location'))->label('Lokasi '.config('carriers.labels.everpro'))->toggleable()
+                    ->visible(fn ($livewire) => ! self::onDeliveryFailedTab($livewire))->badge()
                     ->state(fn (Shipment $r) => ProviderLocations::LABELS[$r->lead?->provider_location_state] ?? null)->placeholder('-')
                     ->color(fn (?string $state) => $state === ProviderLocations::LABELS[ProviderLocations::EXACT] ? 'success' : 'warning')
                     ->tooltip(fn (Shipment $r) => $r->lead?->provider_location_note ?: $r->lead?->provider_location_label),
@@ -206,6 +237,7 @@ class ShipmentResource extends Resource
                     ->color(fn (Shipment $r) => $r->trackingStale() ? 'danger' : null)->weight(fn (Shipment $r) => $r->trackingStale() ? 'bold' : null)
                     ->description(fn (Shipment $r) => $r->trackingStale() ? '⚠ Lebih dari '.Shipment::STALE_TRACKING_HOURS.' jam tanpa pembaruan' : null),
                 MobileDetails::secondary(TextColumn::make('pickup'))->label('Jadwal jemput')->toggleable()
+                    ->visible(fn ($livewire) => ! self::onDeliveryFailedTab($livewire))
                     ->state(fn (Shipment $r) => ($at = data_get($r->request, 'pickup_time')) ? Carbon::parse($at)->timezone($tz())->format('d M H:i')
                         : (data_get($r->request, 'shipment_type') === 'DROP' ? 'Antar ke agen' : null))->placeholder('-'),
                 MobileDetails::secondary(TextColumn::make('printed_at'))->label('Dicetak')->dateTime('d M H:i')->timezone($tz())->placeholder('Belum')->sortable()
@@ -227,6 +259,29 @@ class ShipmentResource extends Resource
                     ->query(fn (Builder $q, array $data) => filled($data['value'] ?? null) ? $q->whereHas('lead', fn ($l) => $l->where('property_id', (int) $data['value'])) : $q),
             ])
             ->recordActions([
+                Action::make('openChat')->label('Buka chat')->icon(Heroicon::OutlinedChatBubbleLeftRight)->color('gray')
+                    ->visible(fn (Shipment $r, $livewire) => self::onDeliveryFailedTab($livewire) && $r->lead !== null)
+                    ->url(fn (Shipment $r) => Inbox::getUrl(['lead' => $r->lead_id])),
+                Action::make('recordFollowUp')->label('Catat tindak lanjut')->icon(Heroicon::OutlinedPencilSquare)->color('warning')
+                    ->visible(fn (Shipment $r) => DeliveryFailures::notable($r))
+                    ->modalHeading(fn (Shipment $r) => 'Tindak lanjut paket '.($r->awb ?: '#'.$r->getKey()))
+                    ->modalDescription('Hanya dicatat di JITU LEAD; tidak ada pesan yang dikirim ke pembeli dan tidak ada permintaan ke kurir.')->modalSubmitActionLabel('Simpan catatan')
+                    ->fillForm(fn (Shipment $r) => ['outcome' => $r->cs_outcome, 'cause' => $r->return_cause, 'note' => $r->cs_note])
+                    ->schema([
+                        Select::make('outcome')->label('Tindak lanjut')->options(Shipment::CS_OUTCOMES)->required(),
+                        Select::make('cause')->label('Penyebab gagal/retur')->options(Shipment::RETURN_CAUSES)
+                            ->helperText('Kosongkan untuk mengikuti tindak lanjut (alamat diperbarui = Alamat; menolak atau tidak bisa dihubungi = Kesalahan pembeli). Kesalahan kurir tidak menaikkan risiko pembeli.'),
+                        Textarea::make('note')->label('Catatan')->rows(3)->maxLength(1000),
+                    ])
+                    ->action(function (Shipment $record, array $data) {
+                        DeliveryFailures::record($record, $data, auth()->user());
+                        Notification::make()->title('Tindak lanjut dicatat')->success()->send();
+                    }),
+                Action::make('copyCourier')->label('Salin data untuk kurir')->icon(Heroicon::OutlinedClipboardDocumentList)->color('gray')
+                    ->visible(fn (Shipment $r) => DeliveryFailures::inTab($r))
+                    ->modalHeading('Data paket untuk kurir')->modalSubmitAction(false)->modalCancelActionLabel('Tutup')
+                    ->modalDescription('Resi, penerima, nomor HP, alamat, alasan kurir dan tindak lanjut, siap ditempel ke kurir atau penyedia.')
+                    ->schema(fn (Shipment $record) => [self::courierView(collect([$record]))]),
                 LocationActions::choose(fn ($record) => $record?->lead)->label('Pilih lokasi')
                     ->visible(fn (Shipment $record) => ShipmentActions::available() && in_array($record->state, [Shipment::FAILED, Shipment::PENDING], true)
                         && in_array($record->lead?->provider_location_state, [ProviderLocations::MULTIPLE, ProviderLocations::NONE], true)),
@@ -280,17 +335,38 @@ class ShipmentResource extends Resource
                         ->visible(fn ($livewire) => self::onPickupFailedTab($livewire))
                         ->modalHeading('Daftar resi gagal dijemput')->modalSubmitAction(false)->modalCancelActionLabel('Tutup')
                         ->schema(fn (Collection $records) => [self::awbListView($records)]),
+                    BulkAction::make('copyCourierSelected')->label('Salin data untuk kurir (terpilih)')->icon(Heroicon::OutlinedClipboardDocumentList)
+                        ->visible(fn ($livewire) => self::onDeliveryFailedTab($livewire))
+                        ->modalHeading('Data paket untuk kurir')->modalSubmitAction(false)->modalCancelActionLabel('Tutup')
+                        ->schema(fn (Collection $records) => [self::courierView($records)]),
                     ShipmentActions::bulkCancel(),
                     ShipmentActions::bulkDelete(),
                 ]),
             ])
-            ->emptyStateHeading(fn ($livewire) => self::onPickupFailedTab($livewire) ? 'Tidak ada paket yang gagal dijemput.' : 'Tidak ada kiriman di sini')
+            ->emptyStateHeading(fn ($livewire) => match (true) {
+                self::onPickupFailedTab($livewire) => 'Tidak ada paket yang gagal dijemput.',
+                self::onDeliveryFailedTab($livewire) => 'Tidak ada paket yang gagal dikirim.',
+                default => 'Tidak ada kiriman di sini',
+            })
             ->paginated([25, 50, 100]);
     }
 
     public static function onPickupFailedTab(mixed $livewire): bool
     {
         return ($livewire->activeTab ?? null) === 'pickup_failed';
+    }
+
+    public static function onDeliveryFailedTab(mixed $livewire): bool
+    {
+        return ($livewire->activeTab ?? null) === 'delivery_failed';
+    }
+
+    /** The modal body of "Salin data untuk kurir". */
+    public static function courierView(Collection $shipments): View
+    {
+        $shipments = \Illuminate\Database\Eloquent\Collection::make($shipments->all())->loadMissing('lead');
+
+        return View::make('filament.shipments.awb-list')->viewData(DeliveryFailures::courierData($shipments, app(CurrentTenant::class)->get()?->timezone ?: 'Asia/Jakarta'));
     }
 
     /** "hari ini", "kemarin", "3 hari": calendar days in the agency's time zone since the failed pickup. */

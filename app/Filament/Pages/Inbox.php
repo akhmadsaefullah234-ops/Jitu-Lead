@@ -162,6 +162,7 @@ class Inbox extends Page
             'closings' => $closings,
             'closingCount' => count($waiting),
             'pickupFailedCount' => InboxShipping::pickupFailedCount($waiting),
+            'deliveryFailedCount' => InboxShipping::deliveryFailedCount($waiting),
             'parcelAttention' => ParcelFollowUps::attention($conversations->pluck('lead_id')->push($conversation?->lead_id)),
             'parcelFollowUp' => ParcelFollowUps::activeFor($conversation?->lead),
             'conversation' => $conversation?->load(['lead.stage', 'lead.owner', 'lead.property', 'messages.channel']),
