@@ -81,6 +81,7 @@
         .wa-fchip { flex-wrap: wrap; }
         .wa-risk { font-size: .8125rem; color: var(--gray-700); }
         .wa-risk[data-level="high"] b { color: #b91c1c; } .wa-risk[data-level="attention"] b { color: #b45309; }
+        .wa-make-review { text-decoration: underline; color: inherit; font: inherit; }
         .dark .wa-risk { color: var(--gray-300); } .dark .wa-risk[data-level="high"] b { color: #fca5a5; } .dark .wa-risk[data-level="attention"] b { color: #fcd34d; }
         .wa-fchip .fail { color: #b91c1c; font-weight: 600; }
         .wa-fchip[aria-pressed="true"] .fail { color: inherit; }
@@ -209,7 +210,7 @@
                         @if ($lead->auto_shipment_state === \App\Shipping\Shipments\AutoShipments::SCHEDULED)<span class="wa-print">{{ $this->cancelAutoShipmentAction }}</span>@endif
                         <span class="wa-chip-prod">{{ $this->productAction }}</span>
                         <span class="wa-more">
-                            <x-filament-actions::group :actions="[$this->paymentReceivedAction, $this->approveRiskAction, $this->digitalPaymentReceivedAction, $this->digitalProofRejectedAction, $this->digitalPaymentLinkAction, $this->digitalAccessResendAction, $this->createShipmentAction, $this->retryShipmentAction, $this->linkShipmentAction, $this->trackShipmentAction, $this->shipmentLabelAction, $this->cancelShipmentAction, $this->stopParcelFollowUpAction, $this->trackingAction, $this->shippingQuoteAction, $this->openLeadAction]"
+                            <x-filament-actions::group :actions="[$this->paymentReceivedAction, $this->sendReviewAction, $this->approveRiskAction, $this->digitalPaymentReceivedAction, $this->digitalProofRejectedAction, $this->digitalPaymentLinkAction, $this->digitalAccessResendAction, $this->createShipmentAction, $this->retryShipmentAction, $this->linkShipmentAction, $this->trackShipmentAction, $this->shipmentLabelAction, $this->cancelShipmentAction, $this->stopParcelFollowUpAction, $this->trackingAction, $this->shippingQuoteAction, $this->openLeadAction]"
                                 icon="heroicon-m-ellipsis-horizontal" label="Aksi lain" tooltip="Aksi lain" color="gray" :icon-button="true" dropdown-placement="bottom-end" />
                         </span>
                     </div>
@@ -245,6 +246,7 @@
                     </div>
                 </div>
                 <div class="wa-msgs" x-data x-init="$el.scrollTop = $el.scrollHeight" x-on:livewire:updated.window="$el.scrollTop = $el.scrollHeight">
+                    @php($reviewsOn = \App\Reviews\ReviewSettings::enabled())
                     @forelse ($conversation->messages as $m)
                         @php($reactions = array_filter((array) $m->reactions, fn ($e) => is_string($e) && $e !== ''))
                         <div wire:key="m-{{ $m->id }}" class="wa-m {{ $m->direction === 'out' ? 'out' : '' }} {{ $m->channel && ! $m->channel->isOfficial() ? 'gw' : '' }} {{ $m->status === \App\Enums\MessageStatus::Failed ? 'failed' : '' }} {{ $m->type === 'sticker' && isset($m->media['path']) ? 'sticker' : '' }} {{ $reactions ? 'has-react' : '' }}">
@@ -312,6 +314,7 @@
                                 @if ($m->is_paid) · berbayar @endif
                                 @if ($m->direction === 'out') · {{ $m->status->value }}@endif
                                 @if ($m->error) · {{ $m->error }}@endif
+                                @if ($reviewsOn && $m->direction === 'in' && in_array($m->type, ['text', 'image', 'video'], true)) · <button type="button" class="wa-make-review" wire:click="mountAction('makeReview', { message: {{ $m->id }} })" title="Jadikan review pelanggan">Jadikan review</button>@endif
                             </div>
                         </div>
                     @empty

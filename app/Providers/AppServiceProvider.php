@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Ai\Transcriber;
 use App\Ai\WhisperTranscriber;
 use App\Models\BuyerRiskOverride;
+use App\Models\CustomerReview;
 use App\Models\Lead;
 use App\Shipping\Buyers\BuyerRisk;
 use App\Support\CurrentTenant;
@@ -38,6 +39,11 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         // Deleting a buyer's last lead (privacy) also deletes an admin's correction of their delivery-risk level.
+        // A deleted buyer's reviews (and their files) go with them (Review Pelanggan, Prompt AG).
+        Lead::forceDeleting(function (Lead $lead) {
+            CustomerReview::query()->withoutGlobalScopes()->where('lead_id', $lead->getKey())->get()->each->delete();
+        });
+
         Lead::forceDeleted(function (Lead $lead) {
             if (filled($lead->phone) && ! Lead::withTrashed()->withoutGlobalScope('tenant')->where('tenant_id', $lead->tenant_id)->where('phone', $lead->phone)->exists()) {
                 BuyerRiskOverride::query()->withoutGlobalScopes()->where('tenant_id', $lead->tenant_id)->where('phone', $lead->phone)->delete();

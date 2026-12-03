@@ -13,6 +13,7 @@ use App\LeadForms\FormTemplates;
 use App\Models\AiDraft;
 use App\Models\AiKnowledgeItem;
 use App\Models\CarrierAccount;
+use App\Models\CustomerReview;
 use App\Models\LandingPage;
 use App\Models\Lead;
 use App\Models\LeadSource;
@@ -27,6 +28,7 @@ use App\Models\Tenant;
 use App\Models\TrackingSetting;
 use App\Models\WaChannel;
 use App\Models\WaConversation;
+use App\Reviews\ChatPicture;
 use App\Shipping\Carriers\ShipmentStatus;
 use App\Support\CurrentTenant;
 use Database\Seeders\Demo\DemoSeeder;
@@ -161,6 +163,7 @@ class TokoDemoSeeder extends DemoSeeder
         $this->parcels($leads);
         $this->media($raket);
         $this->store($products, $leads['Dedi Contoh']);
+        $this->reviews($channel, $leads['Lina Contoh'], $mini, $raket);
     }
 
     /** Toko online (Prompt AA): the demo agency's store switched on, with variants, stock and one COD order waiting. */
@@ -272,6 +275,40 @@ class TokoDemoSeeder extends DemoSeeder
     }
 
     /** Eight parcels: two not printed yet, one waiting for its resi, one on its way, one failed delivery, one failed pickup, one cancelled, one delivered. */
+    /**
+     * Review Pelanggan (switched off, as for every agency): Lina's praise after her parcel arrived, as a chat picture
+     * the admin approved and Lina allowed, a candidate quote, and a photo waiting for the buyer's answer.
+     */
+    private function reviews(WaChannel $channel, Lead $lina, Property $mini, Property $raket): void
+    {
+        $conversation = WaConversation::create(['lead_id' => $lina->getKey(), 'phone' => $lina->phone]);
+        $messages = collect([
+            [2900, 'in', 'Paketnya sudah sampai kak, tasnya bagus banget, warna kremnya lembut 😍'],
+            [2895, 'out', 'Terima kasih kak Lina, senang tasnya cocok 🙏'],
+            [2890, 'in', 'Muat dompet sama HP, jahitannya rapi. Recommended!'],
+        ])->map(fn (array $m) => $conversation->messages()->create(['channel_id' => $channel->getKey(), 'direction' => $m[1], 'type' => 'text', 'body' => $m[2],
+            'status' => $m[1] === 'in' ? MessageStatus::Delivered : MessageStatus::Read, 'sent_at' => now()->subMinutes($m[0])]));
+        $conversation->forceFill(['last_inbound_at' => now()->subMinutes(2890), 'last_message_at' => now()->subMinutes(2890)])->save();
+        $tenant = app(CurrentTenant::class)->get();
+
+        CustomerReview::create(['lead_id' => $lina->getKey(), 'property_id' => $mini->getKey(), 'variant' => 'Krem', 'kind' => CustomerReview::CHAT,
+            'path' => ChatPicture::draw($messages, $lina, $tenant->name, $tenant->getKey()), 'original_name' => 'review-chat.png', 'message_ids' => $messages->pluck('id')->all(),
+            'source' => 'inbox', 'status' => CustomerReview::APPROVED, 'approved_at' => now()->subDays(1), 'permission' => 'granted', 'permission_at' => now()->subHours(20)]);
+        CustomerReview::create(['lead_id' => $lina->getKey(), 'property_id' => $mini->getKey(), 'variant' => 'Krem', 'kind' => CustomerReview::QUOTE,
+            'quote' => $messages[2]->body, 'message_ids' => [$messages[2]->getKey()], 'source' => 'auto', 'status' => CustomerReview::CANDIDATE]);
+
+        $path = 'reviews/'.$tenant->getKey().'/demo-foto-pembeli.png';
+        $image = imagecreatetruecolor(640, 480);
+        imagefill($image, 0, 0, imagecolorallocate($image, 254, 243, 199));
+        imagefilledrectangle($image, 170, 120, 470, 380, imagecolorallocate($image, 17, 24, 39));
+        imagestring($image, 5, 210, 400, 'Foto pembeli (contoh)', imagecolorallocate($image, 120, 53, 15));
+        ob_start();
+        imagepng($image);
+        Storage::disk('local')->put($path, (string) ob_get_clean());
+        CustomerReview::create(['property_id' => $raket->getKey(), 'variant' => 'Hitam', 'kind' => CustomerReview::PHOTO, 'path' => $path, 'original_name' => 'review.png',
+            'quote' => 'Tasnya kokoh, muat 6 raket', 'source' => 'upload', 'status' => CustomerReview::APPROVED, 'approved_at' => now()->subHours(5), 'permission' => 'none']);
+    }
+
     private function parcels(array $leads): void
     {
         $n = 0;

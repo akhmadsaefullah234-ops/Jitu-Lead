@@ -3,6 +3,7 @@
 use App\Http\Controllers\EmailVerificationHelpController;
 use App\Http\Controllers\LeadPhotoController;
 use App\Http\Controllers\PaymentProofFileController;
+use App\Http\Controllers\ReviewFileController;
 use App\Http\Controllers\ShipmentLabelsController;
 use App\Http\Controllers\TrialEmailUnsubscribeController;
 use App\Http\Controllers\WhatsAppMediaController;
@@ -44,6 +45,10 @@ Route::middleware(['signed', 'throttle:public-pages'])->group(function () {
 // Pictures customers send in WhatsApp chats. Private files, opened only by people who may see the lead.
 Route::get('wa-media/{message}', [WhatsAppMediaController::class, 'show'])
     ->whereNumber('message')->name('wa.media');
+
+// Review Pelanggan pictures and videos (Prompt AG). Private files, opened only by members of the agency.
+Route::get('review-file/{review}', [ReviewFileController::class, 'show'])
+    ->whereNumber('review')->name('reviews.file');
 
 // Photos visitors upload in a built form. Private files, opened only by people who may see the lead.
 Route::get('lead-foto/{lead}/{index}', [LeadPhotoController::class, 'show'])
