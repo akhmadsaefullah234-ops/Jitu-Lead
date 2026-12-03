@@ -186,8 +186,8 @@ memakai penyedia pengiriman memuat blok **📦 Pengiriman** yang sama.
   antar ulang diminta, alamat diperbarui, pembeli menolak, tidak bisa dihubungi, plus penyebab terstruktur
   `shipments.return_cause` buyer/courier/address/other dan catatan; juga tersedia untuk paket `returned` di Perlu
   tindakan), **Salin data untuk kurir** (resi, penerima, HP, alamat, COD, alasan, tindak lanjut; juga untuk baris
-  terpilih). Tidak ada pesan ke pembeli dan tidak ada panggilan ke penyedia dari tab ini. Inbox memberi tanda merah
-  **Gagal kirim** (`InboxShipping::DELIVERY_FAILED`) dan chip "· N gagal kirim" di filter Closing.
+  terpilih). Tidak ada pesan ke pembeli dan tidak ada panggilan ke penyedia dari tab ini. Paket gagal antar hanya
+  ditangani di tab ini: Inbox tidak memberi tanda, angka, atau rincian apa pun untuknya (Prompt AQ, 3-12-2026).
 - **Jemput ulang otomatis belum ada.** Dokumen ini hanya menyebut endpoint lokasi, `/shipment/v2/rates`,
   `/shipment/v2/orders`, `GET /shipment/v1/orders` dan `/shipment/v1/orders/{awb}/label`; `EverproCarrier` juga memakai
   `/shipment/v1/pickup-times` (jadwal jemput saat membuat order), generate, awb, track, dan cancel. Tidak ada fungsi

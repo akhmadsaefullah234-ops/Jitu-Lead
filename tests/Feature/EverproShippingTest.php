@@ -905,7 +905,7 @@ class EverproShippingTest extends TestCase
         $admin = $this->adminOf($this->shop);
         $this->assertSame(1, $admin->notifications()->count());
         $this->actingInTenant($admin, $this->shop);
-        // Handled in Pengiriman (tab Gagal dikirim); the Inbox marks it "Gagal kirim" and the buyer's history shows the failed attempt.
+        // Handled in Pengiriman (tab Gagal dikirim); the Inbox shows no mark for it (Prompt AQ) and the buyer's history shows the failed attempt.
         Livewire::test(Inbox::class, ['leadId' => $lead->id])->assertDontSeeHtml('class="wa-ok"')->assertSee('Gagal antar 1x');
 
         $this->courierSays('IN_PROCESS_RETURN');

@@ -4,7 +4,6 @@ namespace App\Shipping\Shipments;
 
 use App\Automation\RetailStages;
 use App\Models\LeadActivity;
-use App\Shipping\Carriers\ShipmentStatus;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
@@ -17,10 +16,7 @@ use Illuminate\Support\Collection;
  * (b) the buyer confirmed the order (activity order_recorded) but the lead is still in an earlier stage: green "OK";
  * (c) it sits in "Dikemas & dikirim" and the courier says its newest active parcel was not collected
  *     (PackingState pickup_failed, printed or not): red "Gagal jemput", until the courier's status moves on
- *     (picked up, on its way, cancelled) or the lead leaves that stage;
- * (d) it sits in "Dikemas & dikirim" and its newest active parcel could not be delivered or is coming back
- *     (delivery_failed / returning, not final): red "Gagal kirim", until the parcel is delivered, back at the shop,
- *     cancelled, or the lead leaves that stage (Prompt V).
+ *     (picked up, on its way, cancelled) or the lead leaves that stage.
  *
  * Only the newest parcel that is not cancelled counts (PackingState::forLeads), so an old failed pickup replaced by a
  * new parcel shows nothing. Everything else (waiting for pickup, on its way, failed delivery, the Everpro location)
@@ -32,15 +28,11 @@ final class InboxShipping
 
     public const PICKUP_FAILED = 'pickup_failed';
 
-    public const DELIVERY_FAILED = 'delivery_failed';
-
-    public const DELIVERY_FAILED_TOOLTIP = 'Kurir gagal mengantar paket, hubungi pembeli. Lihat tab Gagal dikirim di menu Pengiriman';
-
     public const TOOLTIP = 'Order OK, perlu ditangani di menu Pengiriman';
 
     public const PICKUP_FAILED_TOOLTIP = 'Kurir gagal menjemput paket, minta jemput ulang. Lihat tab Gagal dijemput di menu Pengiriman';
 
-    public const FILTER_TOOLTIP = 'Order OK yang belum ditangani, paket yang gagal dijemput, dan paket yang gagal dikirim';
+    public const FILTER_TOOLTIP = 'Order OK yang belum ditangani dan paket yang gagal dijemput';
 
     /**
      * The marks of $leads, only for leads that need someone: the kind (ok / pickup_failed), the line shown in the
@@ -73,11 +65,6 @@ final class InboxShipping
                     $out[$lead->getKey()] = self::mark(self::OK, 'OK · resi belum dicetak');
                 } elseif ($state->phase === PackingState::PICKUP_FAILED) {
                     $out[$lead->getKey()] = self::mark(self::PICKUP_FAILED, 'Gagal dijemput · minta jemput ulang', filled($state->reason) ? (string) $state->reason : null, $state->shipment?->awb);
-                } elseif ($state->shipment !== null && DeliveryFailures::inTab($state->shipment)) {
-                    $parcel = $state->shipment;
-                    $out[$lead->getKey()] = self::mark(self::DELIVERY_FAILED,
-                        $parcel->status === ShipmentStatus::RETURNING ? 'Gagal dikirim · paket sedang dikembalikan' : 'Gagal dikirim · hubungi pembeli',
-                        $parcel->deliveryFailedReason(), $parcel->awb);
                 }
 
                 continue;
@@ -113,12 +100,6 @@ final class InboxShipping
     public static function pickupFailedCount(array $marks): int
     {
         return count(array_filter($marks, fn (array $mark) => $mark['kind'] === self::PICKUP_FAILED));
-    }
-
-    /** How many of closings() / waiting() are failed deliveries: the "· N gagal kirim" on the filter chip. */
-    public static function deliveryFailedCount(array $marks): int
-    {
-        return count(array_filter($marks, fn (array $mark) => $mark['kind'] === self::DELIVERY_FAILED));
     }
 
     /** @return array{kind: string, label: string, reason: ?string, awb: ?string} */

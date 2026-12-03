@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Actions\ProvisionTenant;
 use App\Automation\RetailStages;
 use App\Enums\Role;
+use App\Filament\Pages\Inbox;
 use App\Filament\Resources\Shipments\Pages\ListShipments;
 use App\Models\CarrierAccount;
 use App\Models\Lead;
@@ -250,21 +251,24 @@ class DeliveryFailedTabTest extends TestCase
             ->assertCanSeeTableRecords([$mine])->assertCanNotSeeTableRecords([$other]);
     }
 
-    public function test_the_inbox_marks_failed_deliveries_gagal_kirim(): void
+    public function test_the_inbox_shows_nothing_for_failed_deliveries(): void
     {
+        // Prompt AQ: failed deliveries are handled only in Pengiriman (tab Gagal dikirim); the Inbox is as before Prompt V.
         $failed = $this->failed('Gagal Kirim', '2026-12-01 14:00');
         $returning = $this->failed('Retur Jalan', '2026-12-01 15:00', ['status' => ShipmentStatus::RETURNING]);
-        $done = $this->failed('Sudah Kembali', '2026-12-01 16:00', ['status' => ShipmentStatus::RETURNED, 'final_at' => now()]);
 
-        $marks = $this->inShop(fn () => InboxShipping::closings(collect([$failed->lead, $returning->lead, $done->lead])));
-
-        $this->assertSame(InboxShipping::DELIVERY_FAILED, $marks[$failed->lead_id]['kind']);
-        $this->assertSame('Gagal dikirim · hubungi pembeli', $marks[$failed->lead_id]['label']);
-        $this->assertSame('PENERIMA TIDAK DI TEMPAT', $marks[$failed->lead_id]['reason']);
-        $this->assertSame($failed->awb, $marks[$failed->lead_id]['awb']);
-        $this->assertSame('Gagal dikirim · paket sedang dikembalikan', $marks[$returning->lead_id]['label']);
-        $this->assertArrayNotHasKey($done->lead_id, $marks);
-        $this->assertSame(2, InboxShipping::deliveryFailedCount($marks));
+        $marks = $this->inShop(fn () => InboxShipping::closings(collect([$failed->lead, $returning->lead])));
+        $this->assertSame([], $marks);
         $this->assertSame(0, InboxShipping::pickupFailedCount($marks));
+
+        foreach ([$failed, $returning] as $shipment) {
+            $html = Livewire::test(Inbox::class, ['leadId' => $shipment->lead_id])->html();
+            foreach (['Gagal kirim', 'gagal kirim', 'Gagal dikirim', 'Buka tab Gagal dikirim', 'class="wa-fail"', 'class="wa-failline"', 'class="wa-ok"', 'PENERIMA TIDAK DI TEMPAT'] as $gone) {
+                $this->assertStringNotContainsString($gone, $html, $shipment->lead->name.': '.$gone);
+            }
+        }
+
+        // They still appear in the Gagal dikirim tab.
+        Livewire::test(ListShipments::class)->set('activeTab', 'delivery_failed')->assertCanSeeTableRecords([$failed, $returning]);
     }
 }
