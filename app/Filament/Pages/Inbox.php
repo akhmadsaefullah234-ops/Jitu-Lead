@@ -30,6 +30,7 @@ use App\Models\WaConversation;
 use App\Models\WaTemplate;
 use App\Payments\PaymentInstructions;
 use App\Regions\RegionDirectory;
+use App\Shipping\Buyers\BuyerRisk;
 use App\Shipping\CourierChoice;
 use App\Shipping\Regions;
 use App\Shipping\Shipments\InboxShipping;
@@ -163,6 +164,8 @@ class Inbox extends Page
             'closingCount' => count($waiting),
             'pickupFailedCount' => InboxShipping::pickupFailedCount($waiting),
             'deliveryFailedCount' => InboxShipping::deliveryFailedCount($waiting),
+            // Riwayat kirim (Prompt W): for the team only, never shown to the buyer or the AI.
+            'buyerRisk' => $shipping && $conversation?->lead ? BuyerRisk::forLead($conversation->lead) : null,
             'parcelAttention' => ParcelFollowUps::attention($conversations->pluck('lead_id')->push($conversation?->lead_id)),
             'parcelFollowUp' => ParcelFollowUps::activeFor($conversation?->lead),
             'conversation' => $conversation?->load(['lead.stage', 'lead.owner', 'lead.property', 'messages.channel']),
@@ -502,6 +505,11 @@ class Inbox extends Page
     public function createShipmentAction(): Action
     {
         return ShipmentActions::create(fn () => $this->current()?->lead)->size('sm');
+    }
+
+    public function approveRiskAction(): Action
+    {
+        return ShipmentActions::approveRisk(fn () => $this->current()?->lead)->size('sm');
     }
 
     public function linkShipmentAction(): Action

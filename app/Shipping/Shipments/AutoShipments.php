@@ -11,6 +11,7 @@ use App\Models\Lead;
 use App\Models\Property;
 use App\Models\Shipment;
 use App\Models\User;
+use App\Shipping\Buyers\BuyerRisk;
 use App\Shipping\Carriers\CarrierException;
 use App\Support\CurrentTenant;
 use Carbon\CarbonImmutable;
@@ -52,7 +53,7 @@ class AutoShipments
 
     public function __construct(private Shipments $shipments, private CurrentTenant $current, private StatusNotices $notices) {}
 
-    /** @return array{enabled: bool, stage_id: ?int, delay: int, daily: int, cod_max: int} */
+    /** @return array{enabled: bool, stage_id: ?int, delay: int, daily: int, cod_max: int, risk_hold: bool} */
     public static function settings(?CarrierAccount $account): array
     {
         $stage = $account?->setting('auto.stage_id');
@@ -63,6 +64,8 @@ class AutoShipments
             'delay' => max(0, (int) ($account?->setting('auto.delay_minutes') ?? config('carriers.auto.delay_minutes', 30))),
             'daily' => max(0, (int) ($account?->setting('auto.daily_limit') ?? config('carriers.auto.daily_limit', 50))),
             'cod_max' => max(0, (int) ($account?->setting('auto.cod_max') ?? config('carriers.auto.cod_max', 1000000))),
+            // Prompt W: hold a COD order whose buyer's delivery history is "Tinggi" until CS approves it. Off by default.
+            'risk_hold' => (bool) $account?->setting('auto.risk_hold', false),
         ];
     }
 
@@ -102,6 +105,32 @@ class AutoShipments
 
         $lead->forceFill(['auto_shipment_state' => self::CANCELLED, 'auto_shipment_note' => 'Dibatalkan'.($by ? ' oleh '.$by->name : '').'.'])->save();
         $lead->activities()->create(['user_id' => $by?->getKey(), 'type' => 'note', 'body' => 'Resi otomatis dibatalkan. Buat resi manual bila perlu.']);
+    }
+
+    public const RISK_HOLD = 'ditahan: riwayat kirim pembeli Tinggi, perlu disetujui CS';
+
+    /**
+     * Prompt W: a COD order of a buyer whose delivery history is "Tinggi" waits for CS ("Setujui resi COD") while the
+     * agency's switch is on. Never told to the buyer; the order is not refused.
+     */
+    public static function riskHold(Lead $lead, ?string $payment): ?string
+    {
+        if ($payment !== 'cod' || $lead->risk_approved_at !== null || ! (self::settings(app(Shipments::class)->account())['risk_hold'] ?? false)) {
+            return null;
+        }
+
+        return BuyerRisk::forLead($lead)->high() ? self::RISK_HOLD : null;
+    }
+
+    /** CS approved the resi of a held COD order: it is scheduled again when the lead is in the trigger stage. */
+    public function approveRisk(Lead $lead, ?User $by): void
+    {
+        $lead->forceFill(['risk_approved_at' => now(), 'risk_approved_by' => $by?->getKey()])->save();
+        $lead->activities()->create(['user_id' => $by?->getKey(), 'type' => 'note', 'body' => 'Resi COD disetujui CS meski riwayat kirim pembeli Tinggi.']);
+
+        if (in_array($lead->auto_shipment_state, [null, self::SKIPPED], true)) {
+            $this->entered($lead->refresh());
+        }
     }
 
     /** Minutes until a scheduled resi is made (rounded up), else null. */
@@ -254,6 +283,10 @@ class AutoShipments
             if (blank($parts[$key] ?? null)) {
                 $problems[] = 'alamat belum ada '.$label;
             }
+        }
+
+        if (($hold = self::riskHold($lead, $payment)) !== null) {
+            $problems[] = $hold;
         }
 
         $items = $this->shipments->items($lead);

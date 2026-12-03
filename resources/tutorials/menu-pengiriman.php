@@ -73,6 +73,6 @@ return [
                 'highlight' => ['.fi-tabs-item:has-text("Perlu tindakan")']],
         ],
     ],
-    'tips' => ['Cari berdasarkan nama, HP, atau nomor resi. Filter tersedia untuk tanggal resi, kurir, cara bayar (COD atau transfer), dan produk.'],
+    'tips' => ['Cari berdasarkan nama, HP, atau nomor resi. Filter tersedia untuk tanggal resi, kurir, cara bayar (COD atau transfer), dan produk.', 'Admin melihat tombol <b>Riwayat Pembeli</b> di kanan atas: semua pembeli dengan hasil kirimannya, penilaian riwayat kirim, dan unduhan Excel (lihat bab Riwayat Pembeli).'],
     'perhatian' => ['Jemput ulang dan antar ulang belum bisa diminta dari JITU LEAD: minta lewat dashboard penyedia atau kurir. Paket keluar sendiri dari tab Gagal dijemput begitu kurir mengambilnya atau kirimannya dibatalkan.', 'Tautan PDF berlaku 1 jam. Label tiap paket disimpan 90 hari, dan PDF cetakan di Riwayat cetak 30 hari.'],
 ];

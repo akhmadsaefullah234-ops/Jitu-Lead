@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Shipments\Pages;
 
+use App\Filament\Pages\BuyerHistoryPage;
 use App\Filament\Resources\Shipments\ShipmentResource;
 use App\Models\LabelBatch;
 use App\Models\Shipment;
@@ -68,6 +69,8 @@ class ListShipments extends ListRecords
                 ->action(fn (array $data) => ShipmentResource::printNow($this->ordered($this->unprinted())->with('lead')->get(), $this, (bool) ($data['packing_list'] ?? false))),
             ShipmentResource::copyAwbsAction('copyAwbs', fn () => $this->getFilteredSortedTableQuery()->with('lead:id,name')->get())
                 ->visible(fn () => $this->onPickupFailed()),
+            Action::make('buyers')->label('Riwayat Pembeli')->icon(Heroicon::OutlinedUserGroup)->color('gray')
+                ->visible(fn () => BuyerHistoryPage::canAccess())->url(fn () => BuyerHistoryPage::getUrl()),
             Action::make('history')->label('Riwayat cetak')->icon(Heroicon::OutlinedClock)->color('gray')
                 ->modalHeading('Riwayat cetak label')->modalSubmitAction(false)->modalCancelActionLabel('Tutup')
                 ->schema([Text::make(fn () => $this->history())]),

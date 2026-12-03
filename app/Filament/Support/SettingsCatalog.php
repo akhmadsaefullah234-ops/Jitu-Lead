@@ -4,6 +4,7 @@ namespace App\Filament\Support;
 
 use App\Filament\Pages\AiHealthPage;
 use App\Filament\Pages\AiModes;
+use App\Filament\Pages\BuyerHistoryPage;
 use App\Filament\Pages\CtwaReadinessPage;
 use App\Filament\Pages\FactReview;
 use App\Filament\Pages\PaymentGatewayPage;
@@ -78,6 +79,7 @@ final class SettingsCatalog
 
             PaymentSettingsPage::class => ['payments', 'Rekening bank, kode unik, batas waktu bayar, dan instruksi transfer.', 'rekening bank transfer kode unik instruksi bayar'],
             PaymentGatewayPage::class => ['payments', 'Akun iPaymu Anda sendiri untuk pembayaran otomatis pembeli.', 'ipaymu va virtual account gateway bayar otomatis'],
+            BuyerHistoryPage::class => ['payments', 'Semua pembeli per nomor HP: diterima, retur, gagal antar, nilai, riwayat kirim, dan unduh Excel.', 'riwayat pembeli retur risiko excel unduh cod gagal antar'],
             ShippingSettingsPage::class => ['payments', 'Asal kiriman, kurir, ongkir, Everpro, resi otomatis, dan pesan status kiriman.', 'ongkir ongkos kirim kurir everpro resi asal zona tarif promo status kiriman'],
 
             MediaAssetResource::class => ['media', 'Foto, brosur, video, dan dokumen untuk dikirim di chat.', 'foto gambar brosur video dokumen pdf price list testimoni'],
