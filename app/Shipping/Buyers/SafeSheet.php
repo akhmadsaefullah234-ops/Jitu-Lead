@@ -61,6 +61,11 @@ final class SafeSheet
 
         $value = (string) $value;
 
+        // A phone number (+62...) is only digits: no formula can hide in it, and an apostrophe would spoil it.
+        if (preg_match('/^\+\d[\d ]*$/', $value) === 1) {
+            return $value;
+        }
+
         return $value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true) ? "'".$value : $value;
     }
 }

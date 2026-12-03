@@ -4,6 +4,9 @@ namespace App\Filament\Pages;
 
 use App\Enums\Role;
 use App\Filament\Concerns\HasAgencyProfileTabs;
+use App\Models\AuditLog;
+use App\Models\DataConsent;
+use App\Privacy\PlatformLeadConsent;
 use App\Privacy\TenantEraser;
 use App\Privacy\TenantExport;
 use App\Support\CurrentTenant;
@@ -46,6 +49,35 @@ class DataPrivacy extends Page
     protected function getHeaderActions(): array
     {
         return [$this->exportAction(), $this->deleteAction()];
+    }
+
+    /** Prompt Z: the agency's consent to the platform's lead download (off by default), and its log. */
+    public function consent(): ?DataConsent
+    {
+        return PlatformLeadConsent::current(app(CurrentTenant::class)->get());
+    }
+
+    public function platformDownloads()
+    {
+        return AuditLog::query()->where('tenant_id', app(CurrentTenant::class)->id())->where('action', 'platform_leads.export')->latest('id')->limit(20)->get();
+    }
+
+    public function toggleConsentAction(): Action
+    {
+        $on = fn () => (bool) $this->consent()?->granted;
+
+        return Action::make('toggleConsent')
+            ->label(fn () => $on() ? 'Cabut izin unduh' : 'Izinkan unduh')
+            ->color(fn () => $on() ? 'danger' : 'gray')
+            ->requiresConfirmation()
+            ->modalHeading(fn () => $on() ? 'Cabut izin pengelola platform mengunduh data lead?' : 'Izinkan pengelola platform mengunduh data lead?')
+            ->modalDescription(fn () => $on() ? 'Berlaku seketika: unduhan berikutnya tidak lagi memuat lead agensi ini.' : PlatformLeadConsent::TEXT)
+            ->modalSubmitActionLabel(fn () => $on() ? 'Cabut izin' : 'Saya mengizinkan')
+            ->action(function () use ($on) {
+                $granted = ! $on();
+                PlatformLeadConsent::set(app(CurrentTenant::class)->get(), $granted, auth()->user());
+                Notification::make()->title($granted ? 'Izin unduh diberikan' : 'Izin unduh dicabut')->success()->send();
+            });
     }
 
     private function exportAction(): Action

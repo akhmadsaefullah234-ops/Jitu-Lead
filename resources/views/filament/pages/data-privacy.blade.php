@@ -7,6 +7,24 @@
                 Kata sandi dan kunci integrasi tidak disertakan. Berkas berisi data pribadi calon pembeli, jadi simpan dengan aman. Tersedia kapan saja, juga saat masa percobaan atau langganan berakhir.
             </p>
         </section>
+        <section id="izin-unduh-platform">
+            <h3 style="font-weight:700;margin:0 0 .3rem">Izinkan pengelola platform mengunduh data lead</h3>
+            @php($consent = $this->consent())
+            <p style="color:#4b5563;margin:0 0 .5rem">{{ \App\Privacy\PlatformLeadConsent::TEXT }}</p>
+            <p style="margin:0 0 .5rem;font-size:.9rem">
+                Status: @if ($consent?->granted)<b style="color:#166534">Diizinkan</b>@else<b>Tidak diizinkan</b>@endif
+                @if ($consent) · {{ $consent->granted ? 'diberikan' : 'dicabut' }} {{ $consent->created_at->timezone(app(\App\Support\CurrentTenant::class)->get()?->timezone ?: 'Asia/Jakarta')->format('d M Y H:i') }} oleh {{ $consent->user?->name ?? '-' }} (teks versi {{ $consent->text_version }})@endif
+            </p>
+            {{ $this->toggleConsentAction }}
+            <div style="margin-top:.6rem;font-size:.85rem;color:#4b5563">
+                <b>Riwayat unduhan oleh pengelola platform</b>
+                @forelse ($this->platformDownloads() as $log)
+                    <div>{{ $log->created_at->timezone('Asia/Jakarta')->format('d M Y H:i') }} · {{ $log->description }}</div>
+                @empty
+                    <div>Belum pernah diunduh.</div>
+                @endforelse
+            </div>
+        </section>
         <section>
             <h3 style="font-weight:700;margin:0 0 .3rem;color:#b91c1c">Hapus agensi</h3>
             <p style="color:#4b5563;margin:0">
