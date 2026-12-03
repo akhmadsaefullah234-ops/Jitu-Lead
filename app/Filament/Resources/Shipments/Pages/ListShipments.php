@@ -25,13 +25,15 @@ class ListShipments extends ListRecords
 
         foreach (Shipment::TABS as $key => $label) {
             $count = ShipmentResource::getEloquentQuery()->tab($key)->count();
-            // Unprinted: oldest first, the order they are printed in; failed pickups: the oldest failure first; the others newest first.
+            // Unprinted: oldest first, the order they are printed in; failed pickups and deliveries: the oldest failure first; the others newest first.
             $tabs[$key] = Tab::make($label)->badge($count ?: null)->badgeColor(match ($key) {
-                'action', 'pickup_failed' => 'danger', 'unprinted', 'balance' => 'warning', default => 'gray'
+                'action', 'pickup_failed', 'delivery_failed' => 'danger', 'unprinted', 'balance' => 'warning', default => 'gray'
             })
-                ->modifyQueryUsing(fn (Builder $query) => $key === 'pickup_failed'
-                    ? $query->tab($key)->oldestPickupFailure()
-                    : $query->tab($key)->orderBy('created_at', $key === 'unprinted' ? 'asc' : 'desc'));
+                ->modifyQueryUsing(fn (Builder $query) => match ($key) {
+                    'pickup_failed' => $query->tab($key)->oldestPickupFailure(),
+                    'delivery_failed' => $query->tab($key)->oldestDeliveryFailure(),
+                    default => $query->tab($key)->orderBy('created_at', $key === 'unprinted' ? 'asc' : 'desc'),
+                });
         }
 
         return $tabs;

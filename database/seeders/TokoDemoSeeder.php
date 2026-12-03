@@ -289,7 +289,15 @@ class TokoDemoSeeder extends DemoSeeder
         $parcel($leads['Hana Contoh'], ['state' => Shipment::SHIPPED, 'awb' => 'DEMO0000000002', 'status' => ShipmentStatus::AWB_CREATED]);
         $parcel($leads['Joko Contoh'], ['state' => Shipment::ORDERED, 'order_id' => 'DEMO-ORDER-3']);
         $parcel($leads['Indra Contoh'], ['state' => Shipment::SHIPPED, 'awb' => 'DEMO0000000004', 'status' => ShipmentStatus::IN_TRANSIT, 'printed_at' => now()->subDay(), 'tracked_at' => now()->subHour()]);
-        $parcel($leads['Kiki Contoh'], ['state' => Shipment::SHIPPED, 'awb' => 'DEMO0000000005', 'status' => ShipmentStatus::DELIVERY_FAILED, 'status_reason' => 'Rumah kosong (data demo)', 'printed_at' => now()->subDays(2), 'tracked_at' => now()->subHour()]);
+        // Two failed delivery attempts (Pengiriman > Gagal dikirim), CS has not noted anything yet.
+        $firstFail = now()->subDays(2)->setTime(15, 20);
+        $parcel($leads['Kiki Contoh'], ['state' => Shipment::SHIPPED, 'awb' => 'DEMO0000000005', 'status' => ShipmentStatus::DELIVERY_FAILED, 'status_reason' => 'Rumah kosong (data demo)', 'printed_at' => now()->subDays(4), 'tracked_at' => now()->subHour(), 'events' => [
+            ['at' => $firstFail->copy()->subDays(2)->toIso8601String(), 'code' => 'PICKED UP', 'status' => ShipmentStatus::PICKED_UP, 'description' => 'Paket diambil kurir'],
+            ['at' => $firstFail->copy()->subHours(4)->toIso8601String(), 'code' => 'ON DELIVERY', 'status' => ShipmentStatus::OUT_FOR_DELIVERY, 'description' => 'Paket sedang diantar'],
+            ['at' => $firstFail->toIso8601String(), 'code' => 'DELIVERY FAILED', 'status' => ShipmentStatus::DELIVERY_FAILED, 'description' => 'Penerima tidak di tempat'],
+            ['at' => $firstFail->copy()->addDay()->subHours(4)->toIso8601String(), 'code' => 'ON DELIVERY', 'status' => ShipmentStatus::OUT_FOR_DELIVERY, 'description' => 'Paket sedang diantar'],
+            ['at' => $firstFail->copy()->addDay()->toIso8601String(), 'code' => 'DELIVERY FAILED', 'status' => ShipmentStatus::DELIVERY_FAILED, 'description' => 'Rumah kosong (data demo)'],
+        ]]);
         // Cancelled before pickup (the order was cancelled after the buyer changed their mind): the Dibatalkan tab's "Hapus".
         $parcel($leads['Maya Contoh'], ['state' => Shipment::CANCELLED, 'awb' => 'DEMO0000000006', 'status' => ShipmentStatus::CANCELLED, 'cancelled_at' => now()->subHours(3), 'final_at' => now()->subHours(3)]);
 

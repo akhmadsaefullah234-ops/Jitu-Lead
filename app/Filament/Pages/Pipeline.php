@@ -359,7 +359,7 @@ class Pipeline extends Page
             ->when($this->filter === 'today', fn (Builder $q) => $q->open()->whereBetween('next_action_due_at', [now(), now()->endOfDay()]))
             ->when($this->filter === 'late', fn (Builder $q) => $q->overdue())
             ->when(in_array($this->filter, ['resi', 'print'], true), fn (Builder $q) => $q->whereIn('leads.id', $this->packingIds($this->filter === 'resi' ? PackingState::NEEDS_RESI : PackingState::READY)))
-            ->when($this->filter === 'failed', fn (Builder $q) => $q->whereIn('leads.id', Shipment::query()->tab('action')->whereIn('status', [ShipmentStatus::DELIVERY_FAILED])->select('lead_id')));
+            ->when($this->filter === 'failed', fn (Builder $q) => $q->whereIn('leads.id', Shipment::query()->actionNeeded()->whereNull('final_at')->whereIn('status', [ShipmentStatus::DELIVERY_FAILED])->select('lead_id')));
     }
 
     /** Leads of the shipping stage in one packing phase (filters "Perlu resi" and "Siap cetak"). */

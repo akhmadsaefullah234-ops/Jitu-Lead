@@ -158,7 +158,7 @@ memakai penyedia pengiriman memuat blok **📦 Pengiriman** yang sama.
   Perlu tindakan, dengan tombol **Ambil ulang label**. Cetak memakai file tersimpan, lalu penyedia bila belum ada.
   Disimpan 90 hari (`carriers.label_store_days`), lalu dihapus `shipping:labels-prune`.
 - Tab: **Belum dicetak** (bawaan, terlama dulu), **Sudah dicetak, menunggu dijemput**, **Gagal dijemput**, **Dalam
-  perjalanan**, **Perlu tindakan** (gagal antar, retur, label gagal, resi gagal), **Selesai**, **Dibatalkan**,
+  perjalanan**, **Gagal dikirim**, **Perlu tindakan** (retur yang sudah kembali, label gagal, resi gagal), **Selesai**, **Dibatalkan**,
   masing-masing dengan jumlah. Filter tanggal, kurir, COD/transfer, produk; cari nama, HP, resi. Di HP tab turun baris,
   tanpa gulir ke samping.
 - **Gagal dijemput** (badge merah, `Shipment::scopeTab('pickup_failed')`): kiriman `state` shipped, belum final,
@@ -173,6 +173,21 @@ memakai penyedia pengiriman memuat blok **📦 Pengiriman** yang sama.
   per baris, terpilih, dan **Cetak semua yang belum dicetak** (di tab ini: hanya paket tab ini) tersedia; paket tetap di
   tab ini setelah dicetak sampai statusnya berubah, dibatalkan, atau final. Tautan di panel lead Inbox membuka tab ini
   (`?tab=pickup_failed`).
+- **Gagal dikirim** (Prompt V, badge merah, `Shipment::scopeTab('delivery_failed')`): kiriman `state` shipped, belum
+  final, berstatus `delivery_failed` atau `returning`. Keluar dari **Perlu tindakan** seperti Gagal dijemput;
+  `scopeActionNeeded()` (ringkasan, laporan harian, peringatan, filter "Gagal antar" Pipeline) tetap menghitungnya.
+  Urut dari kegagalan tertua: `shipments.delivery_failed_at` = kejadian `delivery_failed`/`returning` pertama di
+  `events` (antar ulang yang gagal lagi tidak menggeser tanggal), diisi hook `saving`, kosong lagi begitu status
+  bukan gagal/retur, dan diisi ulang dari `events` (atau `tracked_at`/`updated_at`) di migrasi
+  (`Shipment::backfillDeliveryFailedAt()`). Kolom: pembeli, No. HP (membuka chat Inbox), resi, kurir, COD/total,
+  alasan kurir terakhir, percobaan antar (`Shipment::deliveryAttempts()`: berapa kali masuk `delivery_failed`), gagal
+  antar sejak, follow up otomatis (`parcel_follow_ups`: Mati, Belum mulai, Aktif · N pesan, Berhenti: alasan), catatan
+  CS terakhir. Aksi per baris: **Buka chat**, **Catat tindak lanjut** (`App\Shipping\Shipments\DeliveryFailures`:
+  antar ulang diminta, alamat diperbarui, pembeli menolak, tidak bisa dihubungi, plus penyebab terstruktur
+  `shipments.return_cause` buyer/courier/address/other dan catatan; juga tersedia untuk paket `returned` di Perlu
+  tindakan), **Salin data untuk kurir** (resi, penerima, HP, alamat, COD, alasan, tindak lanjut; juga untuk baris
+  terpilih). Tidak ada pesan ke pembeli dan tidak ada panggilan ke penyedia dari tab ini. Inbox memberi tanda merah
+  **Gagal kirim** (`InboxShipping::DELIVERY_FAILED`) dan chip "· N gagal kirim" di filter Closing.
 - **Jemput ulang otomatis belum ada.** Dokumen ini hanya menyebut endpoint lokasi, `/shipment/v2/rates`,
   `/shipment/v2/orders`, `GET /shipment/v1/orders` dan `/shipment/v1/orders/{awb}/label`; `EverproCarrier` juga memakai
   `/shipment/v1/pickup-times` (jadwal jemput saat membuat order), generate, awb, track, dan cancel. Tidak ada fungsi

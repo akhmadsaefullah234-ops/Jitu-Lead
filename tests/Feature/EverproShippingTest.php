@@ -1995,9 +1995,9 @@ class EverproShippingTest extends TestCase
         $this->courierSays('PICKED_UP');
         $this->assertSame([[], [$shipment->id]], [$ids('unprinted'), $ids('transit')]);
         $this->courierSays('DELIVERY_FAILED');
-        $this->assertSame([$shipment->id], $ids('action'));
+        $this->assertSame([[], [$shipment->id]], [$ids('action'), $ids('delivery_failed')], 'Failed deliveries have their own tab (Prompt V).');
         $this->courierSays('DELIVERED');
-        $this->assertSame([[], [$shipment->id]], [$ids('action'), $ids('done')]);
+        $this->assertSame([[], [$shipment->id]], [$ids('delivery_failed'), $ids('done')]);
     }
 
     public function test_an_agent_sees_only_the_parcels_of_their_own_leads(): void
