@@ -20,7 +20,7 @@ use Filament\Schemas\Components\Utilities\Get;
  * the media position only apply from 768px up unless the phone has its own.
  *
  *     {align, heading_align, button_align, heading_size, heading_px, text_size, text_px, heading_weight, text_color,
- *      heading_color, line_height, bg_type: color|gradient|image, bg_color, bg_color2, bg_angle, bg_image, overlay,
+ *      heading_color, accent_color, line_height, bg_type: color|gradient|image, bg_color, bg_color2, bg_angle, bg_image, overlay,
  *      bg_position, pad_top, pad_bottom, margin_top, margin_bottom, gap, width, columns, media_pos, valign, img_width, img_max_h, ratio, fit,
  *      radius, shadow, img_align, btn_size, btn_full_mobile, btn_style, btn_color, btn_radius, btn_icon_pos,
  *      hide_mobile, hide_desktop, animation, mobile: {align, heading_size, heading_px, text_size, text_px, pad_top,
@@ -88,6 +88,8 @@ class BlockStyle
                         $px('line_height', 'Jarak baris', 1, 3, '×')->step(0.1),
                         ColorPicker::make('heading_color')->label('Warna judul'),
                         ColorPicker::make('text_color')->label('Warna teks'),
+                        ColorPicker::make('accent_color')->label('Warna aksen')
+                            ->helperText('Mengganti warna tema khusus di seksi ini: angka, garis bawah judul, ikon, dan tombol (kecuali bila Warna tombol diisi). Kosong = ikut tema halaman.'),
                     ])]),
                     Tab::make('Latar & jarak')->schema([$grid([
                         Select::make('bg_type')->label('Latar')->options(self::BACKGROUNDS)->default('')->native(false)->selectablePlaceholder(false)->live(),
@@ -221,6 +223,7 @@ class BlockStyle
                 'line_height' => $num('line_height', 1, 3),
                 'text_color' => $color('text_color'),
                 'heading_color' => $color('heading_color'),
+                'accent_color' => $color('accent_color'),
                 'bg_type' => $bg,
                 'bg_color' => in_array($bg, ['color', 'gradient'], true) ? $color('bg_color') : null,
                 'bg_color2' => $bg === 'gradient' ? $color('bg_color2') : null,
@@ -346,6 +349,10 @@ class BlockStyle
         }
         if (isset($st['heading_color'])) {
             $r[] = "$s h1,$s h2{color:{$st['heading_color']}}";
+        }
+        // The page's theme colour (--c) for this section only: every var(--c) inside it follows. btn_color still wins.
+        if (isset($st['accent_color'])) {
+            $r[] = "$sec{--c:{$st['accent_color']}}";
         }
 
         $bg = match ($st['bg_type'] ?? null) {
