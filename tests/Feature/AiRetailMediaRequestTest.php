@@ -248,6 +248,90 @@ class AiRetailMediaRequestTest extends TestCase
         $this->assertStringContainsString("{$hitam} | Kaos Lari Hitam", $this->asked()[0]['system']);
     }
 
+    public function test_an_invented_video_link_is_never_sent_and_the_librarys_own_link_goes_instead(): void
+    {
+        // Chat #1198 (6-12-2026): "https://drive.google.com/example-video-tas-badminton" was written by the AI.
+        $this->open();
+        $video = $this->in(fn () => MediaAsset::create([
+            'folder_id' => MediaFolder::query()->value('id'), 'title' => 'Video Kaos Lari', 'kind' => 'link',
+            'url' => 'https://vt.tiktok.com/ZSkaoslari/', 'active' => true,
+        ])->id);
+        $this->buyer();
+        $this->ai = [$this->text("Ini videonya kak 😊\nhttps://drive.google.com/example-video-kaos-lari")];
+
+        $ask = $this->says('Ada videonya kak?');
+
+        $sent = implode("\n", $this->sent());
+        $this->assertStringNotContainsString('example-video', $sent);
+        $this->assertContains('Ini videonya kak 😊', $this->sent());
+        $this->assertSame([$video], $this->draftFor($ask)->media_asset_ids);
+        $this->assertStringContainsString('https://vt.tiktok.com/ZSkaoslari/', $sent);
+        $this->assertSame(0, $this->handoffs());
+    }
+
+    public function test_the_video_link_written_in_the_knowledge_is_sent_as_it_is(): void
+    {
+        $this->open();
+        $this->in(fn () => AiKnowledgeItem::create(['title' => 'Video Kaos Lari', 'content' => 'Video review Kaos Lari: https://www.youtube.com/watch?v=abc123XYZ', 'active' => true, 'property_id' => $this->kaos->id]));
+        $this->buyer();
+        $this->ai = [$this->text("Ini videonya kak 😊\nhttps://www.youtube.com/watch?v=abc123XYZ")];
+
+        $this->says('Ada videonya kak?');
+
+        $this->assertContains("Ini videonya kak 😊\nhttps://www.youtube.com/watch?v=abc123XYZ", $this->sent());
+        $this->assertSame(0, $this->handoffs());
+    }
+
+    public function test_an_invented_link_is_replaced_by_the_knowledge_link(): void
+    {
+        $this->open();
+        $this->in(fn () => AiKnowledgeItem::create(['title' => 'Video Kaos Lari', 'content' => 'Video review Kaos Lari: https://www.youtube.com/watch?v=abc123XYZ', 'active' => true, 'property_id' => $this->kaos->id]));
+        $this->buyer();
+        $this->ai = [$this->text('Ini videonya kak 😊 https://www.youtube.com/watch?v=contoh123')];
+
+        $this->says('Minta videonya kak');
+
+        $this->assertContains("Ini videonya kak 😊\nhttps://www.youtube.com/watch?v=abc123XYZ", $this->sent());
+        $this->assertStringNotContainsString('contoh123', implode("\n", $this->sent()));
+    }
+
+    public function test_an_invented_link_with_nothing_real_to_send_goes_to_a_person(): void
+    {
+        $this->open();
+        $this->buyer();
+        $this->ai = [$this->text("Ini videonya kak 😊\nhttps://drive.google.com/file/d/1AbCdEf/view")];
+
+        $ask = $this->says('Ada videonya kak?');
+
+        $this->assertSame(AiDraft::HANDOFF, $this->draftFor($ask)->status);
+        $this->assertStringContainsString(MediaRequest::INVENTED_LINK_REASON, $this->draftFor($ask)->reason);
+        $this->assertSame(1, $this->handoffs());
+        $this->assertStringNotContainsString('1AbCdEf', implode("\n", $this->sent()));
+    }
+
+    public function test_links_in_answers_that_are_not_about_a_photo_or_video_are_unchanged(): void
+    {
+        // A store link, a tracking link: the guard only looks at answers to a photo or video request.
+        $this->open();
+        $this->buyer();
+        $this->ai = [$this->text('Bisa kak, tokonya di https://quicker.id/toko/kaos-lari dan resi nanti dicek di https://cekresi.com/?noresi=JNE123 ya')];
+
+        $this->says('Kak ada link tokonya? Mau lihat-lihat dulu');
+
+        $this->assertContains('Bisa kak, tokonya di https://quicker.id/toko/kaos-lari dan resi nanti dicek di https://cekresi.com/?noresi=JNE123 ya', $this->sent());
+    }
+
+    public function test_example_links_never_pass_and_links_are_matched_exactly(): void
+    {
+        $allowed = ['https://www.youtube.com/watch?v=abc123XYZ', 'https://drive.google.com/example-video'];
+
+        $this->assertSame([], MediaRequest::inventedLinks('Ini kak https://youtube.com/watch?v=abc123XYZ.', $allowed));
+        $this->assertSame(['https://drive.google.com/example-video'], MediaRequest::inventedLinks('https://drive.google.com/example-video', $allowed));
+        $this->assertSame(['https://contoh.com/video'], MediaRequest::inventedLinks('https://contoh.com/video', ['https://contoh.com/video']));
+        $this->assertSame(['https://youtu.be/xxx'], MediaRequest::inventedLinks('https://youtu.be/xxx', ['https://youtu.be/xxx']));
+        $this->assertSame("Ini videonya kak\nSelamat menonton", MediaRequest::withoutLinks("Ini videonya kak\nLink video: https://x.id/a\nSelamat menonton", ['https://x.id/a']));
+    }
+
     public function test_a_cod_ok_at_midnight_is_recorded_and_moved_to_packing_without_a_person(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-11-22 23:40:00', 'Asia/Jakarta'));

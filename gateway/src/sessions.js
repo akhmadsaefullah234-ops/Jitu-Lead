@@ -321,7 +321,7 @@ class SessionManager {
     return true;
   }
 
-  /** Sends a picture or a file. `media`: { type: 'image'|'document', caption?, mime_type, filename?, data (base64) }. */
+  /** Sends a picture or a file. `media`: { type: 'image'|'video'|'document', caption?, mime_type, filename?, data (base64) }. */
   async sendMedia(id, to, media) {
     const s = this.get(id);
 

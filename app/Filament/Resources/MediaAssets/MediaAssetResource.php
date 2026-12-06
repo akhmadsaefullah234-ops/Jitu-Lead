@@ -56,10 +56,10 @@ class MediaAssetResource extends Resource
                 ->default('file')->inline()->live()->required(),
             FileUpload::make('path')->label('File')->disk('local')->visibility('private')
                 ->directory(fn () => 'media-library/'.app(CurrentTenant::class)->id())
-                ->storeFileNamesIn('original_name')->maxSize((int) (Library::MAX_BYTES / 1024))
+                ->storeFileNamesIn('original_name')->maxSize((int) (Library::MAX_VIDEO_BYTES / 1024))
                 ->rules([fn (): Closure => static::fileRule()])->downloadable(false)->openable(false)
                 ->visible(fn ($get) => $get('kind') !== 'link')->required(fn ($get) => $get('kind') !== 'link')
-                ->helperText('JPG, PNG, PDF, Word, Excel, PowerPoint, CSV, atau TXT. Maksimal 10 MB.'),
+                ->helperText(Library::TYPES_HINT.' '.Library::SIZE_HINT),
             TextInput::make('url')->label('Alamat link')->url()->maxLength(500)->rules(['regex:#^https?://#i'])
                 ->placeholder('https://maps.app.goo.gl/...')
                 ->visible(fn ($get) => $get('kind') === 'link')->required(fn ($get) => $get('kind') === 'link'),
@@ -73,8 +73,14 @@ class MediaAssetResource extends Resource
     public static function fileRule(): Closure
     {
         return function (string $attribute, mixed $value, Closure $fail): void {
-            if ($value instanceof TemporaryUploadedFile && ! Library::accepts($value->getClientOriginalName(), self::detectedMime($value))) {
-                $fail('Jenis file tidak didukung. Gunakan JPG, PNG, PDF, Word, Excel, PowerPoint, CSV, atau TXT.');
+            if (! $value instanceof TemporaryUploadedFile) {
+                return;
+            }
+
+            if (! Library::accepts($value->getClientOriginalName(), self::detectedMime($value))) {
+                $fail(Library::UNSUPPORTED);
+            } elseif ($value->getSize() > Library::maxBytes($value->getClientOriginalName())) {
+                $fail(Library::tooLarge($value->getClientOriginalName()));
             }
         };
     }

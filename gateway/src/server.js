@@ -103,7 +103,7 @@ function createServer({ config, sessions }) {
           const body = await readJson(req, 24 * 1024 * 1024);
           const type = body.type ?? 'text';
           if (type === 'text') return reply(200, { id: await sessions.send(id, body.to, body.text) });
-          if (type === 'image' || type === 'document') return reply(200, { id: await sessions.sendMedia(id, body.to, { type, caption: body.text, ...body.media }) });
+          if (type === 'image' || type === 'video' || type === 'document') return reply(200, { id: await sessions.sendMedia(id, body.to, { type, caption: body.text, ...body.media }) });
           return reply(400, { error: 'Jenis pesan tidak didukung.' });
         }
 

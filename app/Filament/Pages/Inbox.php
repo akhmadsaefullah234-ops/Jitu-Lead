@@ -323,10 +323,10 @@ class Inbox extends Page
                     ->options(fn () => MediaFolder::groupedOptions())
                     ->helperText('Kosongkan bila ingin mengunggah file sendiri.'),
                 FileUpload::make('upload')->label('Atau unggah file')->disk('local')->directory('wa-outbox')->visibility('private')
-                    ->storeFileNamesIn('upload_name')->maxSize((int) (Library::MAX_BYTES / 1024))
+                    ->storeFileNamesIn('upload_name')->maxSize((int) (Library::MAX_VIDEO_BYTES / 1024))
                     ->rules([fn (): \Closure => MediaAssetResource::fileRule()])->downloadable(false)->openable(false)
                     ->visible(fn ($get) => blank($get('asset_id')))->required(fn ($get) => blank($get('asset_id')))
-                    ->helperText('JPG, PNG, PDF, Word, Excel, PowerPoint, CSV, atau TXT. Maksimal 10 MB.'),
+                    ->helperText(Library::TYPES_HINT.' '.Library::SIZE_HINT),
                 Textarea::make('caption')->label('Keterangan (opsional)')->rows(2)->maxLength(1024),
             ])
             ->visible(fn () => ($d = $this->decision()) && $d->canSend() && ! $d->isPaid())
