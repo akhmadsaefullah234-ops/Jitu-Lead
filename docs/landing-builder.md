@@ -65,6 +65,9 @@ hanya frame pertama yang tersisa.
   dan tidak ada CSS tambahan sama sekali, jadi halaman lama tidak berubah.
 - **Panel Gaya** tiap bagian: Jarak atas/bawah (padding, 0–240 px) dan Margin atas/bawah (−120 sampai 120 px; negatif =
   menumpang ke bagian di atasnya), masing-masing dengan nilai HP sendiri. Pengaturan bagian menimpa pengaturan halaman.
+- **Panel Gaya > Teks > Warna aksen** (`style.accent_color`, hex): mengganti warna tema (`--c`) khusus di bagian itu
+  (`#bx-N>section{--c:...}`), jadi angka hitung mundur, garis bawah judul, ikon, harga, dan tombol ikut warna itu.
+  Warna tombol (`btn_color`) tetap menang untuk tombol. Kosong = ikut warna utama halaman, tanpa CSS tambahan.
 - Tombol cepat di tiap bagian: **Hapus jarak atas** / **Hapus jarak bawah** (padding 0 di PC dan HP, margin di sisi itu dihapus).
 
 ## Halaman publik

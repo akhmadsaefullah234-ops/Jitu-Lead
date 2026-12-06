@@ -286,6 +286,28 @@ class LandingConversionStyleTest extends TestCase
         $this->assertStringContainsString('#bx-1>section{color:#fff}', $own, 'readable text on a picture');
     }
 
+    public function test_accent_colour_replaces_the_theme_colour_in_its_section_only(): void
+    {
+        $this->page([
+            $this->b('countdown', ['heading' => 'Promo', 'ends_at' => now()->addDays(3)->format('Y-m-d H:i:s'), 'style' => ['accent_color' => '#DC2626']]),
+            $this->b('amenities', ['heading' => 'Fasilitas', 'items' => [['title' => 'A']], 'style' => ['align' => 'center']]),
+            $this->b('gallery', ['heading' => 'Foto', 'images' => [$this->img('g.jpg')]]),
+        ]);
+        $html = $this->html();
+
+        $this->assertStringContainsString('#bx-1>section{--c:#dc2626}', $html, 'the countdown numbers (.count b) use var(--c)');
+        $this->assertStringContainsString('.count b { display: block; font-size: 1.6rem; color: var(--c);', $html);
+        $this->assertSame(1, substr_count($html, '{--c:'), 'other sections keep the page theme');
+        $this->assertStringContainsString(':root { --c: ', $html);
+
+        foreach (['red; x', 'url(x.png)', 'red;}body{display:none', '#12', 'var(--x)'] as $bad) {
+            $this->assertArrayNotHasKey('accent_color', BlockStyle::clean(['accent_color' => $bad]));
+            $this->assertSame('', BlockStyle::css('#bx-1', ['accent_color' => $bad], 1));
+        }
+        $this->assertSame('#bx-1>section{--c:#0000ff}#bx-1 .jb{background:#ff0000;border-color:#ff0000;color:#fff}',
+            BlockStyle::css('#bx-1', ['accent_color' => '#0000ff', 'btn_color' => '#ff0000'], 1), 'btn_color still wins for buttons');
+    }
+
     public function test_pages_without_style_render_as_before(): void
     {
         $page = $this->page(Templates::blocks('kpr'));
