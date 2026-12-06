@@ -256,6 +256,23 @@ class LandingBuilderTest extends TestCase
         $this->assertStringNotContainsString('Tanpa tanggal', $this->get('/p/griya-prima/bukit-asri')->getContent());
     }
 
+    public function test_countdown_timer_boxes_are_centred_in_both_modes_with_the_same_html(): void
+    {
+        $ends = now()->addDays(3)->format('Y-m-d H:i:s');
+        $page = $this->page(['blocks' => [
+            ['type' => 'countdown', 'version' => 1, 'props' => ['heading' => 'Promo', 'ends_at' => $ends, 'ended_text' => 'Sudah selesai']],
+            ['type' => 'countdown', 'version' => 1, 'props' => ['mode' => 'visit', 'hours' => 24, 'key' => 'ab12cd34']],
+        ]]);
+        $html = $this->get('/p/griya-prima/bukit-asri')->assertOk()->getContent();
+
+        $this->assertMatchesRegularExpression('/\.count \{[^}]*justify-content: center;[^}]*\}/', $html);
+        $this->assertStringContainsString('.count { display: flex; gap: .6rem; flex-wrap: wrap; justify-content: center; }', $html);
+        $iso = Carbon::parse($ends, 'Asia/Jakarta')->toIso8601String();
+        $this->assertStringContainsString('<div class="count" data-count="'.$iso.'" data-ended="Sudah selesai">', $html);
+        $this->assertStringContainsString('data-visit-hours="24" data-visit-key="jl_cd_'.$page->id.'_ab12cd34"', $html);
+        $this->assertStringContainsString('<div><b data-u="d">-</b>hari</div><div><b data-u="h">-</b>jam</div>', $html);
+    }
+
     public function test_countdown_editor_saves_per_visitor_mode_without_end_date_and_rejects_hours_outside_1_to_168(): void
     {
         $this->admin();
