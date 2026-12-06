@@ -14,16 +14,29 @@
         };
         box.addEventListener('input', calc); calc();
     });
-    document.querySelectorAll('[data-count]').forEach(function (el) {
-        var end = new Date(el.getAttribute('data-count')).getTime();
+    var countTo = function (el, end) {
+        var days = el.querySelector('[data-u="d"]');
         var tick = function () {
             var s = Math.floor((end - Date.now()) / 1000);
             if (s <= 0) { el.textContent = el.getAttribute('data-ended'); return; }
             var set = function (u, v) { el.querySelector('[data-u="' + u + '"]').textContent = v; };
-            set('d', Math.floor(s / 86400)); set('h', Math.floor(s % 86400 / 3600)); set('m', Math.floor(s % 3600 / 60)); set('s', s % 60);
+            if (days) { set('d', Math.floor(s / 86400)); }
+            set('h', Math.floor((days ? s % 86400 : s) / 3600)); set('m', Math.floor(s % 3600 / 60)); set('s', s % 60);
             setTimeout(tick, 1000);
         };
         tick();
+    };
+    document.querySelectorAll('[data-count]').forEach(function (el) { countTo(el, new Date(el.getAttribute('data-count')).getTime()); });
+    // Per-visitor countdown: the first visit's time is kept in this browser, so reloading or a new tab carries on (never restarts).
+    document.querySelectorAll('[data-visit-hours]').forEach(function (el) {
+        var ms = parseInt(el.getAttribute('data-visit-hours'), 10) * 3600000, key = el.getAttribute('data-visit-key'), now = Date.now(), start = 0;
+        try {
+            if (key) {
+                start = parseInt(localStorage.getItem(key), 10) || 0;
+                if (start <= 0) { start = now; localStorage.setItem(key, String(now)); }
+            }
+        } catch (e) { start = 0; }
+        countTo(el, Math.min((start || now) + ms, now + ms));
     });
     // Product: a variant shows its own photos, and every pick is filled in on the order form when it has that choice.
     var pickInForm = function (value) {

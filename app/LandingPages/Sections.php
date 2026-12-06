@@ -13,6 +13,7 @@ use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\ColorPicker;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\FileUpload;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\RichEditor;
@@ -86,6 +87,15 @@ class Sections
         'product' => 'retail', 'specs' => 'retail', 'shop_perks' => 'retail', 'reviews' => 'retail',
         'comparison' => 'digital', 'steps' => 'digital', 'bonus' => 'digital', 'tiers' => 'digital', 'buy_bar' => 'digital',
         'kind_cards' => 'digital', 'phone_shots' => 'digital',
+    ];
+
+    /** "Hitung mundur promo": one end date for everyone, or a timer of its own for each visitor. */
+    public const COUNTDOWN_MODES = ['date' => 'Tanggal tetap', 'visit' => 'Mulai saat pengunjung datang'];
+
+    /** The default "after it ends" text of each countdown mode. */
+    public const COUNTDOWN_ENDED = [
+        'date' => 'Promo telah berakhir. Hubungi kami untuk penawaran terbaru.',
+        'visit' => 'Waktu promo khusus untuk Anda sudah habis. Chat admin kami untuk cek harga terbaru.',
     ];
 
     public const STOCK = ['ready' => 'Ready stok', 'low' => 'Sisa sedikit', 'preorder' => 'Pre-order'];
@@ -482,8 +492,29 @@ class Sections
             ],
             'countdown' => [
                 self::heading('Promo berakhir dalam'),
-                DateTimePicker::make('ends_at')->label('Promo berakhir pada (waktu WIB)')->seconds(false)->timezone('Asia/Jakarta')->required(),
-                TextInput::make('ended_text')->label('Teks setelah promo berakhir')->default('Promo telah berakhir. Hubungi kami untuk penawaran terbaru.')->maxLength(160),
+                Select::make('mode')->label('Mode')->options(self::COUNTDOWN_MODES)->default('date')->native(false)->selectablePlaceholder(false)->live()
+                    ->helperText(fn (Get $get) => $get('mode') === 'visit'
+                        ? 'Setiap pengunjung mendapat hitungannya sendiri, dimulai saat ia pertama kali membuka halaman ini. Muat ulang tidak mengulang hitungan.'
+                        : 'Semua pengunjung melihat hitungan ke tanggal yang sama.')
+                    ->afterStateUpdated(function (?string $state, Get $get, Set $set) {
+                        // A visitor's timer is remembered in the browser under this key, so it must not change later.
+                        if ($state === 'visit' && blank($get('key'))) {
+                            $set('key', Str::lower(Str::random(8)));
+                        }
+                        $ended = (string) $get('ended_text');
+                        if ($state === 'visit' && ($ended === '' || $ended === self::COUNTDOWN_ENDED['date'])) {
+                            $set('ended_text', self::COUNTDOWN_ENDED['visit']);
+                        } elseif ($state !== 'visit' && ($ended === '' || $ended === self::COUNTDOWN_ENDED['visit'])) {
+                            $set('ended_text', self::COUNTDOWN_ENDED['date']);
+                        }
+                    }),
+                DateTimePicker::make('ends_at')->label('Promo berakhir pada (waktu WIB)')->seconds(false)->timezone('Asia/Jakarta')
+                    ->required(fn (Get $get) => $get('mode') !== 'visit')->visible(fn (Get $get) => $get('mode') !== 'visit'),
+                TextInput::make('hours')->label('Durasi (jam)')->integer()->minValue(1)->maxValue(168)->default(24)
+                    ->required(fn (Get $get) => $get('mode') === 'visit')->visible(fn (Get $get) => $get('mode') === 'visit')
+                    ->helperText('1 sampai 168 jam (7 hari), dihitung sejak pengunjung datang.'),
+                Hidden::make('key'),
+                TextInput::make('ended_text')->label('Teks setelah promo berakhir')->default(self::COUNTDOWN_ENDED['date'])->maxLength(160),
             ],
             'highlights' => [
                 self::heading('Kenapa memilih kami'),

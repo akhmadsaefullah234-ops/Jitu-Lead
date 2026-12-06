@@ -19,6 +19,7 @@ use App\Models\TrackingSetting;
 use App\Models\WaChannel;
 use App\Support\CurrentTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -215,6 +216,84 @@ class LandingBuilderTest extends TestCase
 
         DB::table('landing_pages')->update(['blocks' => json_encode([['type' => 'countdown', 'version' => 1, 'props' => ['ends_at' => now()->subDay()->format('Y-m-d H:i:s'), 'ended_text' => 'Sudah selesai']]])]);
         $this->get('/p/griya-prima/bukit-asri')->assertOk()->assertSee('<p>Sudah selesai</p>', false)->assertDontSee('data-count=', false);
+    }
+
+    public function test_countdown_per_visitor_mode_needs_no_end_date_and_carries_its_hours_and_page_key(): void
+    {
+        $page = $this->page(['blocks' => [
+            ['type' => 'countdown', 'version' => 1, 'props' => ['heading' => 'Diskon 55% khusus untuk Anda berakhir dalam', 'mode' => 'visit', 'hours' => 24, 'key' => 'ab12cd34']],
+            ['type' => 'countdown', 'version' => 1, 'props' => ['mode' => 'visit', 'hours' => 72, 'ended_text' => 'Habis, chat admin']],
+        ]]);
+
+        $html = $this->get('/p/griya-prima/bukit-asri')->assertOk()->getContent();
+        $this->assertStringContainsString('data-visit-hours="24" data-visit-key="jl_cd_'.$page->id.'_ab12cd34"', $html);
+        $this->assertStringContainsString('data-visit-hours="72" data-visit-key="jl_cd_'.$page->id.'_s2"', $html, 'a section without its own key falls back to its position');
+        $this->assertStringContainsString('data-ended="'.e(Sections::COUNTDOWN_ENDED['visit']).'"', $html, 'the per-visitor default after-text');
+        $this->assertStringContainsString('data-ended="Habis, chat admin"', $html);
+        $this->assertStringContainsString('<noscript><p>Harga promo berlaku 24 jam sejak Anda membuka halaman ini</p></noscript>', $html);
+        $this->assertStringNotContainsString('data-count=', $html);
+        $this->assertSame(1, substr_count($html, '<b data-u="d">'), 'only the 72-hour timer shows days');
+        $this->assertStringContainsString("querySelectorAll('[data-visit-hours]')", $html);
+        $this->assertStringContainsString('localStorage', $html);
+
+        // A stored duration outside 1-168 is drawn as 24 hours.
+        DB::table('landing_pages')->update(['blocks' => json_encode([['type' => 'countdown', 'version' => 1, 'props' => ['mode' => 'visit', 'hours' => 500]]])]);
+        $this->assertStringContainsString('data-visit-hours="24"', $this->get('/p/griya-prima/bukit-asri')->getContent());
+    }
+
+    public function test_countdown_old_sections_without_a_mode_render_exactly_as_before(): void
+    {
+        $ends = now()->addDays(3)->format('Y-m-d H:i:s');
+        $this->page(['blocks' => [['type' => 'countdown', 'version' => 1, 'props' => ['heading' => 'Promo', 'ends_at' => $ends, 'ended_text' => 'Sudah selesai']]]]);
+        $html = $this->get('/p/griya-prima/bukit-asri')->assertOk()->getContent();
+        $iso = Carbon::parse($ends, 'Asia/Jakarta')->toIso8601String();
+        $this->assertStringContainsString('<div class="count" data-count="'.$iso.'" data-ended="Sudah selesai">', $html);
+        $this->assertStringContainsString('<div><b data-u="d">-</b>hari</div><div><b data-u="h">-</b>jam</div>', $html);
+        $this->assertStringNotContainsString('data-visit-hours="', $html);
+
+        // Fixed-date mode without a date is still left out.
+        DB::table('landing_pages')->update(['blocks' => json_encode([['type' => 'countdown', 'version' => 1, 'props' => ['heading' => 'Tanpa tanggal', 'mode' => 'date']]])]);
+        $this->assertStringNotContainsString('Tanpa tanggal', $this->get('/p/griya-prima/bukit-asri')->getContent());
+    }
+
+    public function test_countdown_editor_saves_per_visitor_mode_without_end_date_and_rejects_hours_outside_1_to_168(): void
+    {
+        $this->admin();
+        $page = $this->page(['blocks' => [['type' => 'countdown', 'version' => 1, 'props' => ['heading' => 'Promo', 'ends_at' => now()->addDay()->format('Y-m-d H:i:s'), 'ended_text' => Sections::COUNTDOWN_ENDED['date']]]]]);
+
+        $lw = Livewire::test(EditLandingPage::class, ['record' => $page->getKey()]);
+        $k = array_keys($lw->get('data.blocks'))[0];
+        $lw->set("data.blocks.$k.data.mode", 'visit')
+            ->assertSet("data.blocks.$k.data.ended_text", Sections::COUNTDOWN_ENDED['visit'])
+            ->set("data.blocks.$k.data.ends_at", null);
+
+        foreach ([0, 169, 1000] as $bad) {
+            $lw->set("data.blocks.$k.data.hours", $bad)->call('save')->assertHasFormErrors(["blocks.$k.data.hours"]);
+        }
+
+        $lw->set("data.blocks.$k.data.hours", 24)->call('save')->assertHasNoFormErrors();
+        $props = $page->fresh()->blocks[0]['props'];
+        $this->assertSame('visit', $props['mode']);
+        $this->assertSame(24, (int) $props['hours']);
+        $this->assertMatchesRegularExpression('/^[a-z0-9]{8}$/', (string) $props['key'], 'a stable key is set when the mode is picked');
+        $this->assertSame(Sections::COUNTDOWN_ENDED['visit'], $props['ended_text']);
+
+        // Fixed-date mode still requires the end date.
+        $lw->set("data.blocks.$k.data.mode", 'date')->set("data.blocks.$k.data.ends_at", null)->call('save')->assertHasFormErrors(["blocks.$k.data.ends_at"]);
+    }
+
+    public function test_countdown_per_visitor_mode_keeps_the_ab_address_working(): void
+    {
+        [$a, $b] = $this->inTenant(fn () => [
+            LandingPage::create(['title' => 'A', 'slug' => 'bukit-asri', 'status' => 'published', 'blocks' => [['type' => 'countdown', 'version' => 1, 'props' => ['mode' => 'visit', 'hours' => 24, 'key' => 'samekey1']]]]),
+            LandingPage::create(['title' => 'B', 'slug' => 'bukit-asri-b', 'status' => 'draft', 'blocks' => [['type' => 'countdown', 'version' => 1, 'props' => ['mode' => 'visit', 'hours' => 24, 'key' => 'samekey1']]]]),
+        ]);
+        $this->inTenant(fn () => $a->update(['ab_test' => ['enabled' => true, 'partner_id' => $b->id]]));
+
+        $html = $this->get('/p/griya-prima/bukit-asri?v=auto')->assertOk()->getContent();
+        $this->assertMatchesRegularExpression('/data-visit-key="jl_cd_('.$a->id.'|'.$b->id.')_samekey1"/', $html);
+        $this->assertStringContainsString('name="ab"', $this->get('/p/griya-prima/bukit-asri?v=b')->getContent());
+        $this->assertStringContainsString('data-visit-key="jl_cd_'.$b->id.'_samekey1"', $this->get('/p/griya-prima/bukit-asri?v=b')->getContent());
     }
 
     public function test_public_page_is_light_no_external_scripts_and_lazy_images(): void

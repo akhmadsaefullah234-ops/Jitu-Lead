@@ -43,6 +43,7 @@ return [
         ],
     ],
     'tips' => ['Unggah foto asli {item}. Foto dikecilkan otomatis; batas unggah 8 MB, GIF 9 MB.',
+        'Bagian <b>Hitung mundur promo</b> punya dua <b>Mode</b>. <b>Tanggal tetap</b>: semua pengunjung menghitung ke tanggal yang sama. <b>Mulai saat pengunjung datang</b>: isi <b>Durasi (jam)</b> (bawaan 24, boleh 1 sampai 168); tiap pengunjung mendapat hitungannya sendiri sejak pertama kali membuka halaman. Muat ulang, tab baru, atau kembali besoknya tidak mengulang hitungan, dan setelah habis tampil <b>Teks setelah promo berakhir</b>. Hitungan ini hanya tampilan: harga dan formulir tidak berubah. Pada uji A/B, pasang bagian yang sama di halaman A dan B.',
         'Agensi Produk digital punya templat <b>Produk digital</b>: gambar produk di samping judul, perbandingan, kartu jenis berwarna, tangkapan layar HP, cara pakai, pita bonus "Sudah termasuk di harga", tingkatan bertingkat 1-2-3, bar beli yang menempel di bawah, dan formulir pesan (nama, WhatsApp, email opsional, perangkat, cara bayar). Pakai bahasa netral; sebagian penyedia pembayaran dan iklan menolak konten dewasa.',
         'Agensi Produk digital bisa memilih <b>Gaya halaman: Gelap</b> di tab Tampilan, dengan <b>Warna aksen</b> untuk tombol utama, garis judul, centang, harga, dan label. Templat Produk digital langsung memakai gaya gelap.',
         'Bagian <b>Tangkapan layar HP</b> tidak tampil selama belum ada gambar. Unggah 1 sampai 4 gambar tegak dari layar HP; gambar dikecilkan otomatis dan dimuat saat digulir.',

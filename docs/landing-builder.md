@@ -73,6 +73,20 @@ CSS satu berkas kecil di dalam halaman, tanpa pustaka JS. Skrip kecil (kalkulato
 hanya dimuat bila halaman memakai bagiannya. Formulir lead dan pixel pelacakan memakai partial yang sama untuk semua template.
 Bila tidak ada bagian formulir yang tampil, formulir bawaan ditambahkan di bawah supaya lead tidak hilang.
 
+### Hitung mundur promo (`countdown`)
+
+Dua mode di `props.mode` (kosong = `date`, perilaku lama):
+
+- `date` (**Tanggal tetap**): `ends_at` wajib, semua pengunjung menghitung ke tanggal yang sama (`data-count`).
+- `visit` (**Mulai saat pengunjung datang**, Prompt AS): `hours` 1–168 (bawaan 24), `ends_at` tidak dipakai.
+  Seksi ditulis dengan `data-visit-hours` dan `data-visit-key="jl_cd_<id halaman>_<key>"`. `key` adalah kode acak yang
+  diisi editor saat mode dipilih (seksi tanpa `key` memakai urutannya, `s<n>`). Skrip menyimpan waktu kunjungan
+  pertama di `localStorage` dengan kunci itu; muat ulang, tab baru, atau kembali nanti tidak mengulang hitungan, dan
+  setelah habis tampil `ended_text` (bawaan: "Waktu promo khusus untuk Anda sudah habis. Chat admin kami untuk cek
+  harga terbaru."). Tanpa `localStorage` hitungan mulai dari saat halaman dimuat; tanpa JavaScript tampil kalimat
+  `<noscript>`. Tidak ada panggilan server dan tidak memengaruhi harga atau formulir. Di pratinjau editor tidak ada
+  yang disimpan. Pada uji A/B kuncinya memakai id halaman yang benar-benar ditayangkan (A atau B).
+
 ## Tahap B (belum dikerjakan)
 
 Editor seret-dan-lepas ala Elementor untuk paket agensi belum dibuat. Desain tahap A tidak menghalanginya:
