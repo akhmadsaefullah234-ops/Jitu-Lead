@@ -98,11 +98,11 @@ class SendWhatsAppMessage
         $disk = Storage::disk('local');
 
         if (! Library::accepts($name, $disk->exists($path) ? $disk->mimeType($path) : null)) {
-            throw new WhatsAppException('Jenis file tidak didukung. Gunakan JPG, PNG, PDF, Word, Excel, PowerPoint, CSV, atau TXT.');
+            throw new WhatsAppException(Library::UNSUPPORTED);
         }
 
-        if ($disk->size($path) > Library::MAX_BYTES) {
-            throw new WhatsAppException('File terlalu besar, maksimal 10 MB.');
+        if ($disk->size($path) > Library::maxBytes($name)) {
+            throw new WhatsAppException(Library::tooLarge($name));
         }
 
         if ($caption !== null && mb_strlen($caption) > 1024) {

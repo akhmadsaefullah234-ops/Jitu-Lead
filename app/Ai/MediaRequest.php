@@ -23,7 +23,8 @@ final class MediaRequest
 
     /** Told to the model when the buyer asks to see the product and the library or the knowledge has something. */
     public const NOTE = 'FOTO/VIDEO: pembeli meminta foto atau video produk. Jangan menyerahkan ke admin karena ini. Kirim lampiran yang cocok dengan baris terakhir "LAMPIRAN: <id>" (id dari daftar LAMPIRAN), '
-        .'atau sebut tautan video yang tertulis di PENGETAHUAN apa adanya. Tulis satu kalimat singkat pengantar, mis. "Ini fotonya kak 😊".';
+        .'atau sebut tautan video yang tertulis di PENGETAHUAN apa adanya. Jangan pernah membuat, menebak, atau mencontohkan tautan sendiri; '
+        .'tautan yang tidak ada di PENGETAHUAN tidak akan terkirim. Tulis satu kalimat singkat pengantar, mis. "Ini fotonya kak 😊".';
 
     /** What the buyer gets when the model still hands off although the library has the product's photo. */
     public const REPLY = 'Ini %s produknya ya kak 😊';
@@ -90,6 +91,62 @@ final class MediaRequest
             ->pluck('id')
             ->values()
             ->all();
+    }
+
+    /** Any web address in a text. */
+    private const URL = '~https?://[^\s<>"\'()\[\]]+~iu';
+
+    /** Made-up example addresses ("drive.google.com/example-video-...", "contoh.com", "xxx"): never sent. */
+    private const PLACEHOLDER = '~(?<![a-z])(?:example|examples|contoh|xxx+)(?![a-z])~i';
+
+    /** Why the chat goes to a person when the answer only had made-up links and nothing real matches. */
+    public const INVENTED_LINK_REASON = 'AI hampir mengirim tautan foto/video yang tidak ada di Pustaka media atau Pengetahuan';
+
+    /** @return list<string> every web address in a text, without trailing punctuation */
+    public static function urls(string $text): array
+    {
+        preg_match_all(self::URL, $text, $m);
+
+        return array_values(array_unique(array_map(fn ($u) => rtrim($u, '.,;:!?*_~'), $m[0])));
+    }
+
+    /**
+     * The links in an answer to a photo or video request that come from nowhere: not a link item of the library,
+     * not written in the knowledge (or another part of what the model was given), or an example address.
+     *
+     * @param  list<string>  $allowed  links of the library items and the knowledge
+     * @return list<string>
+     */
+    public static function inventedLinks(string $answer, array $allowed): array
+    {
+        $known = array_map(self::normal(...), $allowed);
+
+        return array_values(array_filter(self::urls($answer),
+            fn (string $url) => preg_match(self::PLACEHOLDER, $url) === 1 || ! in_array(self::normal($url), $known, true)));
+    }
+
+    /** The answer with these links taken out; a line left with only a label ("Link videonya:") is dropped. */
+    public static function withoutLinks(string $answer, array $links): string
+    {
+        usort($links, fn ($a, $b) => strlen($b) <=> strlen($a));
+        $lines = [];
+
+        foreach (preg_split('/\R/', $answer) as $line) {
+            $left = trim(preg_replace(['/[ \t]{2,}/', '/[ \t]+([.,!?])/u'], [' ', '$1'], str_replace($links, '', $line)));
+
+            if ($left !== trim($line) && (preg_match('/[\p{L}\p{N}]/u', $left) !== 1 || preg_match('/:\W*$/u', $left) === 1)) {
+                continue;
+            }
+
+            $lines[] = $left;
+        }
+
+        return trim(preg_replace('/\n{3,}/', "\n\n", implode("\n", $lines)));
+    }
+
+    private static function normal(string $url): string
+    {
+        return rtrim(mb_strtolower(preg_replace('~^https?://(?:www\.)?~i', '', rtrim($url, '.,;:!?*_~'))), '/');
     }
 
     /** @return list<string> video links written in a text (the agency's knowledge) */

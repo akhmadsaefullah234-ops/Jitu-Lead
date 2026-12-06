@@ -10,6 +10,9 @@ final class Library
 
     public const MAX_BYTES = 10 * 1024 * 1024;
 
+    /** A video may be larger: WhatsApp itself sends up to about 16 MB. */
+    public const MAX_VIDEO_BYTES = 16 * 1024 * 1024;
+
     /** extension => [mime types a real file of that kind may be detected as, WhatsApp message type] */
     public const TYPES = [
         'jpg' => [['image/jpeg'], 'image'],
@@ -24,6 +27,7 @@ final class Library
         'pptx' => [['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/zip'], 'document'],
         'csv' => [['text/csv', 'text/plain', 'application/csv'], 'document'],
         'txt' => [['text/plain'], 'document'],
+        'mp4' => [['video/mp4'], 'video'],
     ];
 
     /** The mime type sent to WhatsApp for an extension. */
@@ -32,7 +36,7 @@ final class Library
         'doc' => 'application/msword', 'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         'xls' => 'application/vnd.ms-excel', 'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         'ppt' => 'application/vnd.ms-powerpoint', 'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-        'csv' => 'text/csv', 'txt' => 'text/plain',
+        'csv' => 'text/csv', 'txt' => 'text/plain', 'mp4' => 'video/mp4',
     ];
 
     /** @return list<string> */
@@ -52,6 +56,24 @@ final class Library
     public static function whatsAppType(string $name): string
     {
         return self::TYPES[strtolower(pathinfo($name, PATHINFO_EXTENSION))][1] ?? 'document';
+    }
+
+    /** The largest file of this name that may be stored and sent: 16 MB for a video, 10 MB for anything else. */
+    public static function maxBytes(string $name): int
+    {
+        return self::whatsAppType($name) === 'video' ? self::MAX_VIDEO_BYTES : self::MAX_BYTES;
+    }
+
+    /** What the upload fields say. */
+    public const TYPES_HINT = 'JPG, PNG, PDF, Word, Excel, PowerPoint, CSV, TXT, atau video MP4.';
+
+    public const SIZE_HINT = 'Maksimal 10 MB, video MP4 maksimal 16 MB.';
+
+    public const UNSUPPORTED = 'Jenis file tidak didukung. Gunakan JPG, PNG, PDF, Word, Excel, PowerPoint, CSV, TXT, atau video MP4.';
+
+    public static function tooLarge(string $name): string
+    {
+        return self::whatsAppType($name) === 'video' ? 'Video terlalu besar, maksimal 16 MB.' : 'File terlalu besar, maksimal 10 MB.';
     }
 
     public static function sendMime(string $name): string

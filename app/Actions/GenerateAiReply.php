@@ -478,7 +478,9 @@ class GenerateAiReply
         // "Ada fotonya kak?": a shop answers from its media library or a video link in its knowledge, not a person.
         $media = null;
 
-        if ($retail && ! $ack && MediaRequest::asks($text)) {
+        $mediaAsked = $retail && ! $ack && MediaRequest::asks($text);
+
+        if ($mediaAsked) {
             $ids = MediaRequest::pick($library, $products->product(), $text, $lead?->variant);
             $links = MediaRequest::wantsVideo($text) ? MediaRequest::videoLinks($base) : [];
 
@@ -751,6 +753,39 @@ class GenerateAiReply
 
             [$answer, $assetIds] = $this->splitAttachments($answer, $library);
             $assetIds = $this->photosFor($assetIds, $library, $text, $answer, $lead, $confirmed !== null || collect($calls)->contains('name', ShopTools::RECORD), $shop?->orders() ?? []);
+
+            // Asked for a photo or video: a link may only be a library link item or one written in the knowledge
+            // (or elsewhere in what the model was given). A made-up one ("drive.google.com/example-...", chat #1198)
+            // is taken out; the real item or knowledge link goes instead, or a person answers (Prompt AR).
+            $invented = $mediaAsked ? MediaRequest::inventedLinks($answer, [
+                ...$library->filter(fn (MediaAsset $a) => $a->isLink())->pluck('url')->filter()->all(),
+                ...MediaRequest::urls(implode("\n", [$base, $quote?->instructions() ?? '', ...$notes,
+                    ...array_map(fn (array $c) => json_encode([$c['input'] ?? [], $c['result'] ?? []], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $calls)])),
+            ]) : [];
+
+            if ($invented !== []) {
+                $answer = MediaRequest::withoutLinks($answer, $invented);
+                Log::warning('AI invented link removed', ['message_id' => $inbound->getKey(), 'links' => $invented]);
+
+                if ($assetIds === [] && ($media['ids'] ?? []) === [] && ($media['links'] ?? []) === []) {
+                    return $this->handoffTo($inbound, MediaRequest::INVENTED_LINK_REASON.': '.implode(', ', $invented), true);
+                }
+
+                if ($assetIds === []) {
+                    // A video asked for: the library's own video or link item first, else the knowledge's video link.
+                    $videoItem = $library->contains(fn (MediaAsset $a) => in_array($a->getKey(), $media['ids'], true) && ($a->isLink() || $a->whatsAppType() === 'video'));
+
+                    if ($media['links'] !== [] && ($media['ids'] === [] || ($media['video'] && ! $videoItem))) {
+                        $answer = trim(($answer !== '' ? $answer : MediaRequest::VIDEO_REPLY)."\n".$media['links'][0]);
+                    } else {
+                        $assetIds = $media['ids'];
+                    }
+                }
+
+                if ($answer === '') {
+                    $answer = sprintf(MediaRequest::REPLY, $media !== null && $media['video'] ? 'video/foto' : 'foto');
+                }
+            }
 
             // Asked for a photo and the answer attached none and gave no link: the product's own photo goes with it.
             if ($media !== null && $assetIds === [] && $media['ids'] !== [] && ! preg_match('~https?://~i', $answer)) {

@@ -4,6 +4,16 @@
 
 ### JITU LEAD
 
+* Pustaka Media menerima video MP4 dan AI tidak lagi mengarang tautan (Prompt AR, 6-12-2026, chat #976 dan #1198):
+  file `.mp4` (terdeteksi `video/mp4`) bisa diunggah di Pustaka Media dan dari Inbox, maksimal 16 MB; jenis lain tetap
+  10 MB (`Library::maxBytes`). Video dikirim ke WhatsApp sebagai jenis `video` (bisa diputar langsung), lewat gateway
+  dan nomor resmi; gateway repo kini menerima `type: video`. Batas unggah sementara Livewire dinaikkan ke 16 MB
+  (`config/livewire.php`). Untuk balasan AI atas permintaan foto/video, setiap URL harus berasal dari item link Pustaka
+  Media atau dari Pengetahuan (atau data lain yang diberikan ke AI); URL lain dan alamat contoh (`example`, `contoh`,
+  `xxx`) dibuang, lalu item/tautan asli yang cocok dikirim, atau chat diserahkan ke admin bila tidak ada. Tautan resi,
+  toko, dan balasan lain tidak berubah. Batas server (PHP `upload_max_filesize`/`post_max_size`, nginx
+  `client_max_body_size`) perlu dinaikkan manual ke 16M/20M/20M dan gateway server perlu dipasang ulang agar video
+  terkirim. Belum di-deploy.
 * Bukti transfer pembeli toko dibalas dengan benar (Prompt AO bagian 2, 2-12-2026, lead #1280 dan #1291): gambar atau PDF
   dari pembeli transfer yang belum lunas ditandai "Bukti transfer masuk, perlu dicek" juga di tahap Order masuk bila
   instruksi bayar sudah terkirim atau admin sudah menulis rincian (ongkir/total); COD dan yang sudah lunas tidak.

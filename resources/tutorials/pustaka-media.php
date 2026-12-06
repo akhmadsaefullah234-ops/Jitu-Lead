@@ -13,7 +13,7 @@ return [
             'shot' => ['page' => 'media-folders', 'highlight' => ['.fi-header button:has-text("Folder baru"), .fi-header a:has-text("Folder baru")', '.fi-ta-ctn']],
         ],
         [
-            'text' => 'Buka <b>Pengaturan & Alat > Pustaka media</b> (juga ada di Akses cepat) dan klik <b>Tambah ke pustaka</b>. Pilih folder, beri judul, pilih <b>Jenis</b>: File atau gambar (JPG, PNG, PDF, Word, Excel, PowerPoint, CSV, TXT, maksimal 10 MB) atau Link. Isi <b>Kapan dipakai</b>: AI membaca kalimat ini untuk memutuskan kapan mengirimnya.',
+            'text' => 'Buka <b>Pengaturan & Alat > Pustaka media</b> (juga ada di Akses cepat) dan klik <b>Tambah ke pustaka</b>. Pilih folder, beri judul, pilih <b>Jenis</b>: File atau gambar (JPG, PNG, PDF, Word, Excel, PowerPoint, CSV, TXT, maksimal 10 MB; video MP4 maksimal 16 MB) atau Link. Isi <b>Kapan dipakai</b>: AI membaca kalimat ini untuk memutuskan kapan mengirimnya.',
             'alt' => 'Jendela Tambah ke pustaka dengan folder, judul, jenis, file, dan Kapan dipakai',
             'shot' => ['page' => 'media-assets', 'steps' => [['click' => '.fi-header button:has-text("Tambah ke pustaka")'], ['waitFor' => '.fi-modal-window:visible']],
                 'highlight' => ['.fi-modal-window:visible .fi-modal-content']],

@@ -188,7 +188,7 @@ test('webhook ditandatangani HMAC-SHA256 dan tidak diulang untuk penolakan tetap
   assert.equal(tries, 3);
 });
 
-test('kirim gambar dan dokumen lewat POST /messages; data rusak, jenis asing, dan ukuran berlebih ditolak', async () => {
+test('kirim gambar, video, dan dokumen lewat POST /messages; data rusak, jenis asing, dan ukuran berlebih ditolak', async () => {
   const g = await boot();
   await g.call('POST', '/session/start', HOOK);
   g.sockets[0].handlers.onOpen();
@@ -201,7 +201,10 @@ test('kirim gambar dan dokumen lewat POST /messages; data rusak, jenis asing, da
   assert.equal(g.sockets[0].sent[0].jid, '6281234567890@s.whatsapp.net');
 
   assert.equal((await g.call('POST', '/messages', { to: '+6281234567890', type: 'image', media: { mime_type: 'image/png', data } })).status, 200);
-  assert.equal((await g.call('POST', '/messages', { to: '+6281234567890', type: 'video', media: { mime_type: 'video/mp4', data } })).status, 400);
+  const video = await g.call('POST', '/messages', { to: '+6281234567890', type: 'video', text: 'Video tas', media: { mime_type: 'video/mp4', filename: 'tas.mp4', data } });
+  assert.equal(video.status, 200);
+  assert.deepEqual(g.sockets[0].sent[2].media, { type: 'video', buffer: Buffer.from('PDFDATA'), mimetype: 'video/mp4', filename: 'tas.mp4', caption: 'Video tas' });
+  assert.equal((await g.call('POST', '/messages', { to: '+6281234567890', type: 'sticker', media: { mime_type: 'image/webp', data } })).status, 400);
   assert.equal((await g.call('POST', '/messages', { to: '+6281234567890', type: 'image', media: { mime_type: 'bukan mime', data } })).status, 400);
   assert.equal((await g.call('POST', '/messages', { to: '+6281234567890', type: 'image', media: { mime_type: 'image/png', data: '' } })).status, 400);
   assert.equal((await g.call('POST', '/messages', { to: 'abc', type: 'image', media: { mime_type: 'image/png', data } })).status, 400);
@@ -307,6 +310,17 @@ test('connector: sendMedia mengirim gambar dengan keterangan dan dokumen dengan 
   const docId = await f.conn.sendMedia('6281234567890@s.whatsapp.net', { type: 'document', buffer, mimetype: 'application/pdf', filename: 'harga.pdf', caption: undefined });
   assert.equal(imageId, 'out0');
   assert.equal(docId, 'out1');
+});
+
+test('connector: sendMedia mengirim video MP4 sebagai video yang bisa diputar, bukan dokumen', async () => {
+  const f = await fakeConnector();
+  const contents = [];
+  const send = f.sock.sendMessage;
+  f.sock.sendMessage = async (jid, content) => (contents.push(content), send(jid, content));
+  const buffer = Buffer.from('mp4');
+  await f.conn.sendMedia('6281234567890@s.whatsapp.net', { type: 'video', buffer, mimetype: 'video/mp4', filename: 'tas.mp4', caption: 'Video tas' });
+  assert.deepEqual(contents[0], { video: buffer, mimetype: 'video/mp4', caption: 'Video tas' });
+  assert.equal(contents[0].document, undefined);
 });
 
 test('connector: CIPHERTEXT menunggu retry; bila terbaca, diteruskan; bila tidak, dicatat dan dihitung gagal', async () => {
