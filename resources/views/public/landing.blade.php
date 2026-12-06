@@ -103,7 +103,7 @@
         .video { max-width: 40rem; } .video a, .video iframe { display: block; width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 1rem; background: #000; position: relative; overflow: hidden; }
         .video img { width: 100%; height: 100%; object-fit: cover; } .video .play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 3rem; text-shadow: 0 2px 10px rgba(0,0,0,.6); }
         .cta { text-align: center; } .cta p { margin: 0 0 1rem; }
-        .count { display: flex; gap: .6rem; flex-wrap: wrap; } .count div { min-width: 4.5rem; text-align: center; background: #fff; color: var(--ink); border-radius: .8rem; padding: .6rem .5rem; border: 1px solid var(--line); }
+        .count { display: flex; gap: .6rem; flex-wrap: wrap; justify-content: center; } .count div { min-width: 4.5rem; text-align: center; background: #fff; color: var(--ink); border-radius: .8rem; padding: .6rem .5rem; border: 1px solid var(--line); }
         .count b { display: block; font-size: 1.6rem; color: var(--c); line-height: 1.1; }
         .foot { padding: 2rem 0; text-align: center; color: var(--mute); font-size: .8125rem; }
         .top .jb { flex: none; }
