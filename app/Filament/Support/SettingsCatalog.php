@@ -23,6 +23,7 @@ use App\Filament\Resources\LostReasons\LostReasonResource;
 use App\Filament\Resources\MediaAssets\MediaAssetResource;
 use App\Filament\Resources\MediaFolders\MediaFolderResource;
 use App\Filament\Resources\Stages\StageResource;
+use App\Filament\Resources\StoreCustomers\StoreCustomerResource;
 use App\Filament\Resources\StoreOrders\StoreOrderResource;
 use App\Filament\Resources\WaChannels\WaChannelResource;
 use BackedEnum;
@@ -73,6 +74,7 @@ final class SettingsCatalog
             LostReasonResource::class => ['sales', 'Pilihan alasan saat lead ditandai gugur.', 'gugur batal gagal lost'],
             StoreSettingsPage::class => ['sales', 'Merek, warna, pembayaran, stok menipis, dan halaman informasi toko online Anda.', 'toko online website shop logo warna halaman tentang kontak stok'],
             StoreOrderResource::class => ['sales', 'Pesanan dari toko online: konfirmasi COD, cek pesanan ganda, atau batalkan.', 'toko online pesanan checkout keranjang cod'],
+            StoreCustomerResource::class => ['sales', 'Pembeli yang menyimpan akun di toko online: jumlah pesanan, total belanja, persetujuan promo, ekspor CSV.', 'toko online pelanggan akun daftar member promo ekspor csv'],
 
             WaChannelResource::class => ['channels', 'Hubungkan nomor WhatsApp lewat scan QR atau WhatsApp Business API.', 'wa whatsapp nomor qr scan gateway label business api'],
             TrackingSettings::class => ['channels', 'Pixel dan konversi Meta, TikTok, dan Google untuk iklan Anda.', 'pixel meta facebook instagram tiktok google ga4 capi konversi event iklan'],

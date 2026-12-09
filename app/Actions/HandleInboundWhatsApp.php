@@ -25,6 +25,7 @@ use App\Models\WaMessage;
 use App\Push\Alerts;
 use App\Reviews\ReviewCandidates;
 use App\Store\CodConfirmation;
+use App\Store\Customers\CustomerLogin;
 use App\Support\CurrentTenant;
 use App\Tracking\PipelineConversions;
 use App\WhatsApp\ChannelAlerts;
@@ -60,6 +61,11 @@ class HandleInboundWhatsApp
             // A reaction is never a message of its own: it goes on the message it reacts to.
             $this->react($incoming);
 
+            return null;
+        }
+
+        if ($incoming->fromMe && CustomerLogin::isCodeMessage($incoming->body)) {
+            // A store sign-in code (Prompt AX) reported back by the gateway: never stored, read by the AI, or answered.
             return null;
         }
 

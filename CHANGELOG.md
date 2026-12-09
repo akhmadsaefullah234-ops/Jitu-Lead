@@ -4,6 +4,15 @@
 
 ### JITU LEAD
 
+* Pendaftaran pelanggan toko online (Prompt AX, 9-12-2026): akun pembeli tidak wajib, masuk dengan nomor WhatsApp dan
+  kode 6 angka (5 menit, 5 percobaan, disimpan sebagai hash, batas kirim per nomor/IP/toko, jebakan `SpamGuard`),
+  dikirim langsung dari nomor gateway agensi tanpa masuk Inbox, AI, lead, atau follow-up. Akun saya (nama, email,
+  persetujuan promo terpisah dengan waktunya), alamat tersimpan (format checkout, satu utama), Pesanan saya (status dan
+  resi dari CRM, hanya nomor yang terbukti), Keluar, Hapus akun (pesanan dan lead tetap). Checkout terisi dari alamat
+  utama; sesudah pesanan ada tawaran "Simpan data saya". Cookie `__Host-toko_akun` HttpOnly/Secure/SameSite=Lax per host,
+  halaman publik tetap tanpa cookie dan ter-cache. CRM: Pengaturan & Alat > Pelanggan toko dengan saringan, jumlah
+  pesanan, total belanja, ekspor CSV khusus admin. Kebijakan privasi toko diperbarui. Migrasi hanya menambah tabel.
+  Belum di-deploy.
 * Pustaka Media menerima video MP4 dan AI tidak lagi mengarang tautan (Prompt AR, 6-12-2026, chat #976 dan #1198):
   file `.mp4` (terdeteksi `video/mp4`) bisa diunggah di Pustaka Media dan dari Inbox, maksimal 16 MB; jenis lain tetap
   10 MB (`Library::maxBytes`). Video dikirim ke WhatsApp sebagai jenis `video` (bisa diputar langsung), lewat gateway

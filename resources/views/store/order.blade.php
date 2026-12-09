@@ -45,6 +45,28 @@
         @if ($wa !== '')
             <p style="margin-top:16px"><a class="btn wa block" href="https://wa.me/{{ $wa }}?text={{ rawurlencode($waText) }}" rel="noopener">{{ $order->status === \App\Models\StoreOrder::COD_CHECK ? 'Konfirmasi lewat WhatsApp' : 'Chat WhatsApp' }}</a></p>
         @endif
+        {{-- Prompt AX: offered only in the tab that just placed the order (the details wait in sessionStorage), never required. --}}
+        @if ($signedIn || $canSignIn)
+            <div class="box" data-keep hidden style="background:#f8fafc;margin-top:16px;border:1px solid var(--line);box-shadow:none">
+                <h2 style="font-size:16px;margin-bottom:4px">{{ $signedIn ? 'Simpan alamat ini ke akun Anda?' : 'Simpan data saya' }}</h2>
+                <p class="muted" style="font-size:13.5px;margin:0 0 10px">{{ $signedIn ? 'Checkout berikutnya terisi otomatis.' : 'Simpan nama dan alamat agar checkout berikutnya terisi otomatis, dan lihat status pesanan di "Pesanan saya". Masuk dengan kode WhatsApp, tanpa kata sandi.' }}</p>
+                <div class="row" style="flex-wrap:wrap;gap:8px">
+                    <a class="btn" href="{{ $signedIn ? '/akun/alamat/baru?simpan=1' : '/masuk?lanjut=simpan' }}">{{ $signedIn ? 'Simpan alamat' : 'Simpan data saya' }}</a>
+                    <button class="btn line" type="button" data-keep-no>Tidak, terima kasih</button>
+                </div>
+            </div>
+        @endif
         <p style="text-align:center"><a href="/produk">Lanjut belanja</a></p>
     </div>
 @endsection
+@push('scripts')
+<script>
+(function () {
+    var box = document.querySelector('[data-keep]'), kept = null;
+    try { kept = sessionStorage.getItem('toko_simpan'); } catch (e) {}
+    if (!box || !kept) return;
+    box.hidden = false;
+    box.querySelector('[data-keep-no]').addEventListener('click', function () { try { sessionStorage.removeItem('toko_simpan'); } catch (e) {} box.hidden = true; });
+})();
+</script>
+@endpush

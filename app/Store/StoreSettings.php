@@ -119,13 +119,32 @@ final class StoreSettings
         $own = (array) (((array) $this->store->pages)[$key] ?? []);
         $html = RichText::clean((string) ($own['html'] ?? ''));
 
-        return ['title' => filled($own['title'] ?? null) ? (string) $own['title'] : self::PAGES[$key], 'html' => $html !== '' ? $html : $this->builtIn($key)];
+        // Prompt AX: the privacy page always says what a store account keeps and how to delete it, also under the agency's own text.
+        $html = $html !== '' ? $html.($key === 'privasi' ? $this->accountPrivacy() : '') : $this->builtIn($key);
+
+        return ['title' => filled($own['title'] ?? null) ? (string) $own['title'] : self::PAGES[$key], 'html' => $html];
     }
 
     /** @return array<string, mixed> */
     public function toArray(): array
     {
         return $this->values;
+    }
+
+    /** Prompt AX: what an optional store account keeps, why, and how to delete it. */
+    private function accountPrivacy(): string
+    {
+        $brand = e($this->brand());
+
+        return '<h3>Akun pelanggan (tidak wajib)</h3>'
+            .'<p>Belanja tidak memerlukan akun. Bila Anda memilih daftar, kami menyimpan: nomor WhatsApp (dipakai untuk masuk dengan kode sekali pakai), '
+            .'nama, email bila diisi, alamat yang Anda simpan, dan persetujuan menerima promo beserta waktunya. Riwayat pesanan di akun dibaca dari catatan '
+            .'pesanan dengan nomor yang sama.</p>'
+            ."<p>Tujuannya: mengisi checkout otomatis, menampilkan status dan resi pesanan Anda, dan, hanya bila Anda setuju, mengirim info promo dari {$brand}. "
+            .'Persetujuan promo bisa dicabut kapan saja di Akun saya. Kode masuk hanya disimpan dalam bentuk acak (hash) dan berlaku 5 menit.</p>'
+            .'<p>Cara menghapus: buka Akun saya, pilih <strong>Hapus akun</strong>. Data akun, alamat tersimpan, dan semua perangkat yang masuk langsung dihapus. '
+            .'Catatan pesanan yang sudah dibuat tetap disimpan penjual untuk memproses dan melayani pesanan itu.</p>'
+            .'<p>Cookie: toko hanya memasang cookie akun saat Anda masuk, untuk menjaga Anda tetap masuk di toko ini. Cookie itu dihapus saat Anda keluar.</p>';
     }
 
     private function builtIn(string $key): string
@@ -137,7 +156,9 @@ final class StoreSettings
             'kontak' => '<p>Hubungi kami lewat WhatsApp untuk pertanyaan seputar produk dan pesanan.</p>',
             'pengiriman' => '<p>Pesanan dikirim setelah pembayaran diterima (transfer) atau setelah pesanan COD dikonfirmasi lewat WhatsApp. Ongkir dihitung otomatis sesuai alamat dan kurir yang dipilih.</p>',
             'pengembalian' => '<p>Barang yang rusak atau tidak sesuai bisa dikembalikan. Hubungi kami lewat WhatsApp paling lambat 2 hari setelah barang diterima, dengan video pembukaan paket.</p>',
-            'privasi' => "<p>{$brand} hanya memakai nama, nomor WhatsApp, dan alamat Anda untuk memproses dan mengirim pesanan, serta menghubungi Anda tentang pesanan itu. Data tidak dijual atau dibagikan selain kepada kurir.</p>",
+            'privasi' => "<p>{$brand} hanya memakai nama, nomor WhatsApp, dan alamat Anda untuk memproses dan mengirim pesanan, serta menghubungi Anda tentang pesanan itu. Data tidak dijual atau dibagikan selain kepada kurir.</p>"
+                .'<p>Catatan pesanan (barang, alamat kirim, pembayaran, resi) disimpan penjual untuk memproses, mengirim, dan melayani pesanan itu, termasuk pengembalian.</p>'
+                .$this->accountPrivacy(),
             default => '',
         };
     }

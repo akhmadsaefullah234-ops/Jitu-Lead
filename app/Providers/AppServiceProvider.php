@@ -78,6 +78,8 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('store-pages', fn (Request $request) => Limit::perMinute((int) config('store.limits.pages_per_minute', 240))->by($store($request)));
         RateLimiter::for('store-cart', fn (Request $request) => Limit::perMinute((int) config('store.limits.cart_per_minute', 60))->by($store($request)));
         RateLimiter::for('store-checkout', fn (Request $request) => Limit::perMinute((int) config('store.limits.checkout_per_minute', 5))->by($store($request)));
+        // Prompt AX: sign-in requests and code checks of store accounts, per store and visitor.
+        RateLimiter::for('store-login', fn (Request $request) => Limit::perMinute((int) config('store.customers.login_per_minute', 10))->by($store($request)));
         RateLimiter::for('proof-upload', fn (Request $request) => [
             Limit::perHour(10)->by('proof-link|'.$request->route('token')),
             Limit::perHour(20)->by('proof-ip|'.$request->ip()),

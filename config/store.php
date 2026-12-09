@@ -33,6 +33,24 @@ return [
         'cart_per_minute' => (int) env('STORE_CART_PER_MINUTE', 60),
     ],
 
+    // Customer accounts (Prompt AX): optional sign-in with a WhatsApp number and a one-time code sent from the agency's
+    // connected WhatsApp gateway number. Never needed to order. See docs/store.md.
+    'customers' => [
+        'code_minutes' => 5,
+        'code_attempts' => 5,
+        // Codes sent per number, per visitor (IP) and per store in 24 hours, and the wait before another to one number.
+        'codes_per_phone_per_day' => (int) env('STORE_CODES_PER_PHONE_PER_DAY', 5),
+        'codes_per_ip_per_day' => (int) env('STORE_CODES_PER_IP_PER_DAY', 10),
+        'codes_per_store_per_day' => (int) env('STORE_CODES_PER_STORE_PER_DAY', 300),
+        'resend_seconds' => 60,
+        // Sign-in requests and code checks per visitor per minute (route rate limit).
+        'login_per_minute' => (int) env('STORE_LOGIN_PER_MINUTE', 10),
+        // How long a signed-in browser stays signed in.
+        'session_days' => (int) env('STORE_SESSION_DAYS', 30),
+        // The cookie. The __Host- prefix makes browsers keep it for this exact host only, over HTTPS, path /.
+        'cookie' => env('STORE_CUSTOMER_COOKIE', '__Host-toko_akun'),
+    ],
+
     // Product photos: the longest side of the large and the small (list, thumbnail) picture.
     'image_edge' => 1200,
     'thumb_edge' => 480,

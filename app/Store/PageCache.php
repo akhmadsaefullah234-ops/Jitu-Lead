@@ -18,8 +18,8 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class PageCache
 {
-    /** Raised when the store's templates change (Prompt AW), so no page rendered by older templates is served. */
-    public const TEMPLATE = 2;
+    /** Raised when the store's templates change (Prompt AW; 3: account link, Prompt AX), so no page rendered by older templates is served. */
+    public const TEMPLATE = 3;
 
     public static function bump(?int $tenantId): void
     {

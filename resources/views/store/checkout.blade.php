@@ -1,10 +1,5 @@
 @extends('store.layout', ['noindex' => true, 'noBottomNav' => true, 'bodyClass' => 'has-bar'])
 @section('content')
-    @php
-        $parts = \App\LeadForms\FormFields::addressParts($address);
-        $label = fn ($p) => \App\LeadForms\FormFields::partLabel($address, $p);
-        $hint = fn ($p) => \App\LeadForms\FormFields::partPlaceholder($address, $p);
-    @endphp
     <style>
         form[data-checkout] { display: grid; gap: 12px; }
         .steps { display: flex; gap: 4px; margin: 0 0 12px; padding: 0; list-style: none; counter-reset: s; }
@@ -45,6 +40,19 @@
         <div data-errors class="alert" role="alert"></div>
         <div class="box">
             <div class="stp"><b>1</b><h2>Alamat pengiriman</h2></div>
+            {{-- Prompt AX: a signed-in customer's saved addresses fill the form; buying without an account stays as it was. --}}
+            @if ($me)
+                @if (count($saved) > 0)
+                    <label class="l" for="f-saved">Alamat tersimpan</label>
+                    <select class="f" id="f-saved" data-saved>
+                        @foreach ($saved as $i => $s)<option value="{{ $i }}">{{ $s['label'] ? $s['label'].' · ' : '' }}{{ $s['nama'] }} · {{ \Illuminate\Support\Str::limit($s['ringkas'], 70) }}{{ $s['utama'] ? ' (utama)' : '' }}</option>@endforeach
+                        <option value="baru">Alamat lain</option>
+                    </select>
+                @endif
+                <p class="muted" style="font-size:13px;margin:8px 0 0">Masuk sebagai {{ $me->name ?: $me->localPhone() }}. <a href="/akun/alamat" style="color:var(--p)">Atur alamat</a></p>
+            @elseif ($accounts)
+                <p class="muted" style="font-size:13px;margin:4px 0 0">Punya akun? <a href="/masuk?lanjut=checkout" style="color:var(--p);font-weight:600">Masuk</a> agar alamat terisi otomatis. Tanpa akun juga bisa.</p>
+            @endif
             <div class="two">
             <div><label class="l" for="f-nama">Nama penerima</label>
             <input class="f" id="f-nama" name="nama" autocomplete="name" maxlength="120" required>
@@ -54,29 +62,7 @@
             <div class="muted" style="font-size:12px">Konfirmasi pesanan dan resi dikirim ke nomor ini.</div>
             <div class="err" data-err="f.whatsapp"></div></div>
             </div>
-            @if ($regions)
-                @foreach (['provinsi', 'kota', 'kecamatan', 'kelurahan'] as $level)
-                    <label class="l" for="a-{{ $level }}">{{ $label($level) }}</label>
-                    <select class="f" id="a-{{ $level }}" data-region="{{ $level }}" @disabled($level !== 'provinsi')><option value="">Pilih {{ mb_strtolower($label($level)) }}</option></select>
-                    <div class="err" data-err="f.alamat.{{ $level }}"></div>
-                @endforeach
-                <div data-postal hidden><label class="l" for="a-kode_pos">Kode pos</label><input class="f" id="a-kode_pos" data-part="kode_pos" inputmode="numeric" maxlength="5"></div>
-            @else
-                @foreach (['provinsi', 'kota', 'kecamatan', 'kelurahan', 'kode_pos'] as $level)
-                    <label class="l" for="a-{{ $level }}">{{ $label($level) }}</label>
-                    <input class="f" id="a-{{ $level }}" data-part="{{ $level }}" maxlength="100" @if ($level === 'kode_pos') inputmode="numeric" @endif>
-                    <div class="err" data-err="f.alamat.{{ $level }}"></div>
-                @endforeach
-            @endif
-            @foreach (['street', 'rt_rw', 'dusun', 'landmark'] as $part)
-                @if (in_array($part, $parts, true))
-                    <label class="l" for="a-{{ $part }}">{{ $label($part) }}{{ in_array($part, ['dusun', 'landmark'], true) ? ' (bila ada)' : '' }}</label>
-                    <input class="f" id="a-{{ $part }}" data-part="{{ $part }}" maxlength="200" placeholder="{{ $hint($part) }}" @if ($part === 'street') autocomplete="address-line1" @endif>
-                    <div class="err" data-err="f.alamat.{{ $part }}"></div>
-                @endif
-            @endforeach
-            <div class="muted" style="font-size:12px;margin-top:4px">Alamat tanpa RT/RW perlu nomor rumah atau patokan.</div>
-            <div class="err" data-err="f.alamat"></div>
+            @include('store.partials.address-fields', ['address' => $address, 'regions' => $regions])
 
             <label class="l" for="f-catatan">Catatan untuk penjual (opsional)</label>
             <textarea class="f" id="f-catatan" name="catatan" rows="2" maxlength="500"></textarea>
@@ -118,17 +104,14 @@
     </form>
 @endsection
 @push('scripts')
+@include('store.partials.address-script')
 <script>
 (function () {
     var form = document.querySelector('[data-checkout]'), KEY = @json($key), STAMP = @json($spam['stamp']), TRAP = @json($spam['trap']), REGIONS = @json($regions);
-    var picked = null, timer = null, codes = {};
+    var picked = null, timer = null, SAVED = @json($saved), ME = @json($me ? ['nama' => (string) $me->name, 'whatsapp' => $me->localPhone()] : null);
     function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
-    function address() {
-        var a = {};
-        form.querySelectorAll('[data-part]').forEach(function (el) { if (el.value.trim() !== '') a[el.dataset.part] = el.value.trim(); });
-        if (REGIONS) { form.querySelectorAll('[data-region]').forEach(function (el) { if (el.value) a[el.dataset.region] = el.value; }); }
-        return a;
-    }
+    var alamat = TokoAlamat(form, REGIONS, function () { quote(); });
+    function address() { return alamat.values(); }
     function lines(cart) {
         document.querySelector('[data-lines]').innerHTML = cart.lines.map(function (l) { return '<div class="row" style="justify-content:space-between;align-items:flex-start;font-size:14px;color:var(--ink);padding:4px 0"><span style="min-width:0;overflow-wrap:anywhere">' + esc(l.name) + (l.variant ? ' (' + esc(l.variant) + ')' : '') + ' × ' + l.quantity + (l.error ? '<br><span class="err">' + esc(l.error) + '</span>' : '') + '</span><span style="white-space:nowrap">' + esc(l.line_total_text) + '</span></div>'; }).join('') || '<p class="muted">Keranjang kosong. <a href="/produk">Belanja</a></p>';
         document.querySelector('[data-sub]').textContent = cart.subtotal_text;
@@ -161,28 +144,14 @@
             });
         }, 350);
     }
-    function region(level, parent) {
-        var el = form.querySelector('[data-region="' + level + '"]'); if (!el) return;
-        var chain = ['provinsi', 'kota', 'kecamatan', 'kelurahan'], below = chain.slice(chain.indexOf(level));
-        below.forEach(function (l) { var s = form.querySelector('[data-region="' + l + '"]'); s.innerHTML = '<option value="">Pilih</option>'; s.disabled = true; });
-        if (level !== 'provinsi' && !parent) return;
-        fetch('/wilayah' + (parent ? '/' + parent : ''), { headers: { Accept: 'application/json' } }).then(function (r) { return r.json(); }).then(function (j) {
-            el.innerHTML = '<option value="">Pilih</option>' + j.items.map(function (i) { codes[i[0]] = i[2] || ''; return '<option value="' + esc(i[0]) + '">' + esc(i[1]) + '</option>'; }).join('');
-            el.disabled = false;
-        });
+    // Prompt AX: a signed-in customer's primary address (or the one picked) fills the form.
+    var pick = form.querySelector('[data-saved]');
+    function useSaved(i) {
+        var a = SAVED[i];
+        if (a) { form.nama.value = a.nama || ''; alamat.set(a.alamat); } else { form.nama.value = ''; alamat.set({}); }
     }
-    if (REGIONS) {
-        var chain = ['provinsi', 'kota', 'kecamatan', 'kelurahan'];
-        chain.forEach(function (l, i) {
-            form.querySelector('[data-region="' + l + '"]').addEventListener('change', function (e) {
-                if (chain[i + 1]) region(chain[i + 1], e.target.value);
-                if (l === 'kelurahan') { var pc = codes[e.target.value] || ''; document.querySelector('[data-postal]').hidden = pc !== '' || !e.target.value; }
-                quote();
-            });
-        });
-        region('provinsi', null);
-    }
-    form.querySelectorAll('[data-part]').forEach(function (el) { el.addEventListener('input', quote); });
+    if (ME) { form.whatsapp.value = ME.whatsapp; if (!SAVED.length) form.nama.value = ME.nama; }
+    if (pick) { pick.addEventListener('change', function () { useSaved(pick.value === 'baru' ? -1 : +pick.value); }); useSaved(0); } else { alamat.start(null); }
     form.querySelectorAll('.f').forEach(function (el) { el.addEventListener('input', function () { el.classList.remove('bad'); }); });
     form.querySelectorAll('[name=bayar]').forEach(function (el) { el.addEventListener('change', steps); });
     form.addEventListener('submit', function (e) {
@@ -195,7 +164,12 @@
             f: { nama: form.nama.value, whatsapp: form.whatsapp.value, alamat: address(), catatan: form.catatan.value } });
         body[TRAP] = form.querySelector('[name="' + TRAP + '"]').value;
         Toko.post('/checkout', body).then(function (r) {
-            if (r.ok) { Toko.clear(); location.href = r.url; return; }
+            if (r.ok) {
+                Toko.clear();
+                // Prompt AX: the order page may offer to keep these details; they stay in this tab only until then.
+                if (!pick || pick.value === 'baru') { try { sessionStorage.setItem('toko_simpan', JSON.stringify({ nama: form.nama.value, whatsapp: form.whatsapp.value, alamat: address() })); } catch (e2) {} }
+                location.href = r.url; return;
+            }
             var all = [];
             var first = null, shown = [];
             Object.keys(r.errors || {}).forEach(function (k) {

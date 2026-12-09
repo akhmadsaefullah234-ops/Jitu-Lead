@@ -17,6 +17,9 @@ use App\Shipping\Shipping;
 use App\Shipping\ShippingQuote;
 use App\Store\Cart;
 use App\Store\CheckoutForm;
+use App\Store\Customers\CustomerAddresses;
+use App\Store\Customers\CustomerLogin;
+use App\Store\Customers\CustomerSession;
 use App\Store\PageCache;
 use App\Store\PlaceOrder;
 use App\Store\StoreSettings;
@@ -40,8 +43,13 @@ class CheckoutController extends Controller
     public function checkout(Request $request): Response
     {
         $store = $this->store($request);
+        // Prompt AX: a signed-in customer gets the saved addresses (primary first); everyone else the form as before.
+        $me = CustomerSession::customer($request);
 
         return PageCache::privateHeaders(response(view('store.checkout', [
+            'me' => $me,
+            'saved' => $me ? $me->addresses()->get()->map(fn ($a) => CustomerAddresses::forCheckout($a))->all() : [],
+            'accounts' => $me === null && app(CustomerLogin::class)->available(),
             'title' => 'Checkout',
             'tracking' => TrackingSetting::active(),
             'pages' => StoreSettings::PAGES,
@@ -123,7 +131,15 @@ class CheckoutController extends Controller
             return $this->json(['ok' => false, 'errors' => $result['errors'] ?? []], 422);
         }
 
-        return $this->json(['ok' => true, 'url' => '/pesanan/'.$result['order']->token, 'duplicate' => $result['duplicate'] ?? false]);
+        // Prompt AX: the signed-in customer who ordered with their own number is linked to the buyer's lead.
+        $me = CustomerSession::customer($request);
+        $order = $result['order'];
+
+        if ($me !== null && $me->lead_id === null && $order->lead_id !== null && hash_equals((string) $me->phone_hash, (string) $order->phone_hash)) {
+            $me->forceFill(['lead_id' => $order->lead_id])->save();
+        }
+
+        return $this->json(['ok' => true, 'url' => '/pesanan/'.$order->token, 'duplicate' => $result['duplicate'] ?? false]);
     }
 
     /**
@@ -141,6 +157,7 @@ class CheckoutController extends Controller
 
         return PageCache::privateHeaders(response(view('store.order', [
             'title' => 'Pesanan '.$order->number, 'order' => $order, 'accounts' => $accounts, 'tracking' => TrackingSetting::active(), 'pages' => StoreSettings::PAGES,
+            'signedIn' => CustomerSession::customer($request) !== null, 'canSignIn' => app(CustomerLogin::class)->available(),
             'waText' => $order->status === StoreOrder::COD_CHECK ? 'OK, pesanan COD '.$order->number.' sudah sesuai.' : 'Halo, saya sudah pesan '.$order->number.'.',
         ])));
     }
