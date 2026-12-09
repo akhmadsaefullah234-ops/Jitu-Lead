@@ -10,6 +10,9 @@ use App\Enums\WaChannelStatus;
 use App\Enums\WaChannelType;
 use App\LandingPages\Templates;
 use App\LeadForms\FormTemplates;
+use App\Models\Affiliate;
+use App\Models\AffiliateCommission;
+use App\Models\AffiliateProgram;
 use App\Models\AiDraft;
 use App\Models\AiKnowledgeItem;
 use App\Models\CarrierAccount;
@@ -23,6 +26,7 @@ use App\Models\MediaFolder;
 use App\Models\Property;
 use App\Models\Shipment;
 use App\Models\Store;
+use App\Models\StoreCustomer;
 use App\Models\StoreOrder;
 use App\Models\Tenant;
 use App\Models\TrackingSetting;
@@ -30,6 +34,8 @@ use App\Models\WaChannel;
 use App\Models\WaConversation;
 use App\Reviews\ChatPicture;
 use App\Shipping\Carriers\ShipmentStatus;
+use App\Store\Affiliates\Commissions;
+use App\Store\Affiliates\ProgramSettings;
 use App\Support\CurrentTenant;
 use Database\Seeders\Demo\DemoSeeder;
 use Illuminate\Support\Facades\Storage;
@@ -188,6 +194,53 @@ class TokoDemoSeeder extends DemoSeeder
             'items' => [['product_id' => $raket->getKey(), 'variant_id' => null, 'name' => $raket->name, 'variant' => 'Merah', 'quantity' => 1, 'price' => (int) $raket->price_from]],
             'subtotal' => (int) $raket->price_from, 'shipping_cost' => 12000, 'total' => (int) $raket->price_from + 12000, 'payment_type' => 'cod', 'courier' => 'JNE REG',
         ]);
+
+        $this->affiliates($raket, $ransel);
+    }
+
+    /** Afiliasi (Prompt AY): the programme saved and on, two active members with commissions and one waiting. */
+    private function affiliates(Property $raket, Property $ransel): void
+    {
+        $program = AffiliateProgram::query()->firstOrNew();
+        $program->forceFill(['enabled' => true, 'configured_at' => now(), 'settings' => [
+            'commissions' => [['property_id' => $raket->getKey(), 'amount' => 25000], ['property_id' => $ransel->getKey(), 'amount' => 15000]],
+        ] + array_diff_key(ProgramSettings::PROPOSAL, ['product_hints' => true])])->save();
+
+        $members = [];
+
+        foreach ([['Rizky Smash', 'RIZKY7QD', '+6289900001101', 'BCA', '1234500011', 'Rizky Contoh', 'instagram'], ['Dewi Badminton', 'DEWI4KP', '+6289900001102', 'DANA', '089900001102', 'Dewi Contoh', 'tiktok'],
+            ['Andi Komunitas', 'ANDI9MX', '+6289900001103', 'BRI', '9876500033', 'Andi Contoh', 'whatsapp']] as $i => [$nick, $code, $phone, $bank, $number, $holder, $channel]) {
+            $customer = StoreCustomer::create(['phone' => $phone, 'name' => $holder, 'verified_at' => now()]);
+            $members[] = $affiliate = Affiliate::create([
+                'store_customer_id' => $customer->getKey(), 'phone_hash' => $customer->phone_hash, 'code' => $code, 'nickname' => $nick, 'channel' => $channel,
+                'payout_provider' => $bank, 'payout_number' => $number, 'payout_holder' => $holder, 'status' => $i === 2 ? Affiliate::PENDING : Affiliate::ACTIVE,
+                'terms_accepted_at' => now()->subDays(20 - $i), 'approved_at' => $i === 2 ? null : now()->subDays(20 - $i),
+            ]);
+
+            foreach (range(1, [46, 17, 0][$i]) as $n) {
+                if ($i < 2) {
+                    $affiliate->clicks()->create(['token_hash' => hash('sha256', $code.$n), 'device_hash' => null, 'created_at' => now()->subDays($n % 15)]);
+                }
+            }
+        }
+
+        $month = Commissions::month();
+        $rules = ['tiers' => ProgramSettings::PROPOSAL['tiers']];
+        $line = fn (Affiliate $a, string $status, int $packages, int $each) => $a->commissions()->create([
+            'type' => AffiliateCommission::ORDER, 'status' => $status, 'amount' => $packages * $each, 'packages' => $packages, 'rules' => $rules,
+            'month' => $status === AffiliateCommission::PENDING ? null : $month, 'delivered_at' => $status === AffiliateCommission::PENDING ? null : now()->subDays(9),
+            'approved_at' => $status === AffiliateCommission::PENDING ? null : now()->subDays(2),
+        ]);
+
+        [$rizky, $dewi] = $members;
+        $payout = $rizky->payouts()->create(['amount' => 145000, 'paid_on' => now()->subDays(7)->toDateString(), 'note' => 'Transfer demo']);
+        $line($rizky, AffiliateCommission::PAID, 5, 25000)->forceFill(['affiliate_payout_id' => $payout->getKey()])->save();
+        $rizky->commissions()->create(['type' => AffiliateCommission::FIRST_SALE, 'status' => AffiliateCommission::PAID, 'amount' => 20000, 'month' => $month, 'affiliate_payout_id' => $payout->getKey()]);
+        $line($rizky, AffiliateCommission::APPROVED, 6, 25000);
+        $line($rizky, AffiliateCommission::PENDING, 2, 25000);
+        $line($dewi, AffiliateCommission::APPROVED, 4, 15000);
+        $dewi->commissions()->create(['type' => AffiliateCommission::FIRST_SALE, 'status' => AffiliateCommission::APPROVED, 'amount' => 20000, 'month' => $month]);
+        $line($dewi, AffiliateCommission::PENDING, 1, 25000);
     }
 
     /** Shop folders instead of the agency defaults (Foto rumah, Denah), with one product picture drawn here. */

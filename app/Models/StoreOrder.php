@@ -43,6 +43,17 @@ class StoreOrder extends Model
         return $this->belongsTo(Lead::class);
     }
 
+    /** Prompt AY: the affiliate whose link brought this order, if any. */
+    public function affiliate(): BelongsTo
+    {
+        return $this->belongsTo(Affiliate::class);
+    }
+
+    public function commission(): HasOne
+    {
+        return $this->hasOne(AffiliateCommission::class);
+    }
+
     public function reservation(): HasOne
     {
         return $this->hasOne(StockReservation::class);

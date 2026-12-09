@@ -9,12 +9,13 @@ use App\Models\Store;
 use App\Models\TrackingSetting;
 use App\Reviews\ReviewSettings;
 use App\Reviews\ReviewText;
+use App\Store\Affiliates\AffiliateLinks;
 use App\Store\Catalog;
 use App\Store\PageCache;
 use App\Store\StoreSettings;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Http\Response;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\Response as BaseResponse;
 
@@ -24,7 +25,7 @@ use Symfony\Component\HttpFoundation\Response as BaseResponse;
  */
 class StorefrontController extends Controller
 {
-    public function home(Request $request): Response
+    public function home(Request $request): BaseResponse
     {
         return $this->cached($request, 'home', function (Store $store) {
             $low = $store->settings()->lowStock();
@@ -42,7 +43,7 @@ class StorefrontController extends Controller
     }
 
     /** GET /kategori: every category as a tile (the "Kategori" tab of the bottom bar). */
-    public function categories(Request $request): Response
+    public function categories(Request $request): BaseResponse
     {
         return $this->cached($request, 'categories', function (Store $store) {
             $categories = Catalog::categories()->map(function (array $c) use ($store) {
@@ -55,7 +56,7 @@ class StorefrontController extends Controller
         });
     }
 
-    public function products(Request $request): Response
+    public function products(Request $request): BaseResponse
     {
         $q = mb_substr(trim((string) $request->query('q', '')), 0, 60);
         $sort = in_array($request->query('urut'), ['murah', 'mahal', 'baru'], true) ? (string) $request->query('urut') : 'baru';
@@ -64,7 +65,7 @@ class StorefrontController extends Controller
         return $this->cached($request, 'products|'.$q.'|'.$sort.'|'.$page, fn (Store $store) => $this->list($store, null, $q, $sort, $page));
     }
 
-    public function category(Request $request, string $slug): Response
+    public function category(Request $request, string $slug): BaseResponse
     {
         $sort = in_array($request->query('urut'), ['murah', 'mahal', 'baru'], true) ? (string) $request->query('urut') : 'baru';
         $page = max(1, min(200, (int) $request->query('hal', 1)));
@@ -77,7 +78,7 @@ class StorefrontController extends Controller
         });
     }
 
-    public function product(Request $request, string $slug): Response
+    public function product(Request $request, string $slug): BaseResponse
     {
         return $this->cached($request, 'product|'.$slug, function (Store $store) use ($slug) {
             $product = Catalog::query()->where('slug', $slug)->first();
@@ -95,7 +96,7 @@ class StorefrontController extends Controller
         });
     }
 
-    public function page(Request $request, string $page): Response
+    public function page(Request $request, string $page): BaseResponse
     {
         return $this->cached($request, 'page|'.$page, fn (Store $store) => view('store.page', [
             'key' => $page, 'page' => $store->settings()->page($page), 'title' => $store->settings()->page($page)['title'],
@@ -227,8 +228,8 @@ class StorefrontController extends Controller
     /**
      * Categories with the first photo among the given cards, for the shortcuts on the home page.
      *
-     * @param  \Illuminate\Support\Collection<int, array<string, mixed>>  $categories
-     * @param  \Illuminate\Support\Collection<int, array<string, mixed>>  $cards
+     * @param  Collection<int, array<string, mixed>>  $categories
+     * @param  Collection<int, array<string, mixed>>  $cards
      */
     private function withPictures($categories, $cards)
     {
@@ -242,9 +243,20 @@ class StorefrontController extends Controller
     }
 
     /** @param  Closure(Store): string  $render */
-    private function cached(Request $request, string $key, Closure $render): Response
+    private function cached(Request $request, string $key, Closure $render): BaseResponse
     {
         $store = $request->attributes->get('store');
+
+        // Prompt AY: an affiliate link (?ref=KODE) is counted, gets the attribution cookie, and comes back here without
+        // ?ref=. The page itself, its cache and its headers never depend on the link.
+        if ($request->query->has('ref')) {
+            $slug = $request->route('slug');
+            $product = $request->route()?->getName() === 'store.product' && is_string($slug) ? AffiliateLinks::productId($slug) : null;
+
+            if (($redirect = AffiliateLinks::visit($request, $request->query('ref'), AffiliateLinks::publicPath($request), $product)) !== null) {
+                return $redirect;
+            }
+        }
 
         return PageCache::publicHeaders(response(PageCache::remember($store, $key, fn () => $render($store))));
     }

@@ -15,6 +15,7 @@ use App\Shipping\CourierChoice;
 use App\Shipping\Regions;
 use App\Shipping\Shipping;
 use App\Shipping\ShippingQuote;
+use App\Store\Affiliates\Referral;
 use App\Store\Cart;
 use App\Store\CheckoutForm;
 use App\Store\Customers\CustomerAddresses;
@@ -108,17 +109,20 @@ class CheckoutController extends Controller
 
         $subtotal = (int) $quote->subtotal();
         $primary = $quote->primaryCourier;
+        // Prompt AY: the buyer's discount of an affiliate link (checked again when the order is placed).
+        $discount = min(Referral::previewDiscount($request, $cart['lines']), $subtotal);
 
-        return $this->json(['ok' => true, 'cart' => $cart, 'subtotal' => $subtotal, 'subtotal_text' => ShippingQuote::rupiah($subtotal), 'options' => array_map(fn ($o) => [
-            'kurir' => $o->courier,
-            'ongkir' => $o->price,
-            'ongkir_text' => $o->price === 0 ? 'Gratis' : ShippingQuote::rupiah($o->price),
-            'normal_text' => $o->discount() > 0 ? ShippingQuote::rupiah((int) $o->normalPrice) : null,
-            'promo' => $o->discount() > 0 ? $o->promo : null,
-            'total' => $subtotal + $o->price,
-            'total_text' => ShippingQuote::rupiah($subtotal + $o->price),
-            'utama' => $primary !== null && mb_strtolower($primary) === mb_strtolower($o->courier),
-        ], $quote->options)]);
+        return $this->json(['ok' => true, 'cart' => $cart, 'subtotal' => $subtotal, 'subtotal_text' => ShippingQuote::rupiah($subtotal),
+            'potongan' => $discount, 'potongan_text' => $discount > 0 ? '-'.ShippingQuote::rupiah($discount) : null, 'options' => array_map(fn ($o) => [
+                'kurir' => $o->courier,
+                'ongkir' => $o->price,
+                'ongkir_text' => $o->price === 0 ? 'Gratis' : ShippingQuote::rupiah($o->price),
+                'normal_text' => $o->discount() > 0 ? ShippingQuote::rupiah((int) $o->normalPrice) : null,
+                'promo' => $o->discount() > 0 ? $o->promo : null,
+                'total' => $subtotal + $o->price - $discount,
+                'total_text' => ShippingQuote::rupiah($subtotal + $o->price - $discount),
+                'utama' => $primary !== null && mb_strtolower($primary) === mb_strtolower($o->courier),
+            ], $quote->options)]);
     }
 
     /** POST /checkout: the order. JSON for the checkout page's script, a plain page otherwise. */

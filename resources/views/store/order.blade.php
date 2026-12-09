@@ -25,6 +25,9 @@
                 <tr><td style="padding:6px 0;border-bottom:1px solid var(--line)">{{ $l['name'] }}{{ filled($l['variant'] ?? null) ? ' ('.$l['variant'].')' : '' }} × {{ $l['quantity'] }}</td><td style="text-align:right;border-bottom:1px solid var(--line)">{{ $rupiah($l['line_total']) }}</td></tr>
             @endforeach
             <tr><td style="padding:6px 0">Ongkir {{ $order->courier }}</td><td style="text-align:right">{{ $order->shipping_cost ? $rupiah($order->shipping_cost) : 'Gratis' }}</td></tr>
+            @if ($order->affiliate_discount > 0)
+                <tr><td style="padding:6px 0">Potongan afiliasi</td><td style="text-align:right">-{{ $rupiah($order->affiliate_discount) }}</td></tr>
+            @endif
             <tr><td style="padding:6px 0"><strong>Total</strong></td><td style="text-align:right"><strong>{{ $rupiah($order->total) }}</strong></td></tr>
         </table>
 

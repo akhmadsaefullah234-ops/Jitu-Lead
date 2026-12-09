@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Public\RegionController;
 use App\Http\Controllers\Store\AccountController;
+use App\Http\Controllers\Store\AffiliateController;
 use App\Http\Controllers\Store\CheckoutController;
 use App\Http\Controllers\Store\StorefrontController;
 use App\Store\StoreSettings;
@@ -59,4 +60,19 @@ Route::middleware(['store', 'throttle:store-cart'])->group(function () {
     Route::post('akun/alamat/{address}/utama', [AccountController::class, 'primary'])->whereNumber('address')->name('store.account.address.primary');
     Route::post('akun/alamat/{address}/hapus', [AccountController::class, 'deleteAddress'])->whereNumber('address')->name('store.account.address.delete');
     Route::post('akun/hapus', [AccountController::class, 'destroy'])->name('store.account.destroy');
+});
+
+// Prompt AY: "Quicker Partner", the affiliate programme. 404 while the agency's programme is off. The public pages are
+// cached like the others; joining and the dashboard need the customer account of Prompt AX and are never cached.
+Route::middleware(['store', 'throttle:store-pages'])->group(function () {
+    Route::get('afiliasi', [AffiliateController::class, 'landing'])->name('store.affiliate');
+    Route::get('afiliasi/syarat', [AffiliateController::class, 'terms'])->name('store.affiliate.terms');
+    Route::get('afiliasi/gabung', [AffiliateController::class, 'joinForm'])->name('store.affiliate.join');
+    Route::get('afiliasi/dasbor', [AffiliateController::class, 'dashboard'])->name('store.affiliate.dashboard');
+    Route::get('a/{code}', [AffiliateController::class, 'short'])->where('code', '[A-Za-z0-9]{4,16}')->name('store.affiliate.short');
+});
+
+Route::middleware(['store', 'throttle:store-login'])->group(function () {
+    Route::post('afiliasi/gabung', [AffiliateController::class, 'join'])->name('store.affiliate.join.send');
+    Route::post('afiliasi/berhenti', [AffiliateController::class, 'stop'])->name('store.affiliate.stop');
 });

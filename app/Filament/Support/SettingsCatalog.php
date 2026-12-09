@@ -15,6 +15,7 @@ use App\Filament\Pages\ShippingSettingsPage;
 use App\Filament\Pages\StageAutomationPage;
 use App\Filament\Pages\StoreSettingsPage;
 use App\Filament\Pages\TrackingSettings;
+use App\Filament\Resources\Affiliates\AffiliateResource;
 use App\Filament\Resources\AiKnowledge\AiKnowledgeResource;
 use App\Filament\Resources\AiSuggestions\AiSuggestionResource;
 use App\Filament\Resources\FollowUpRules\FollowUpRuleResource;
@@ -75,6 +76,7 @@ final class SettingsCatalog
             StoreSettingsPage::class => ['sales', 'Merek, warna, pembayaran, stok menipis, dan halaman informasi toko online Anda.', 'toko online website shop logo warna halaman tentang kontak stok'],
             StoreOrderResource::class => ['sales', 'Pesanan dari toko online: konfirmasi COD, cek pesanan ganda, atau batalkan.', 'toko online pesanan checkout keranjang cod'],
             StoreCustomerResource::class => ['sales', 'Pembeli yang menyimpan akun di toko online: jumlah pesanan, total belanja, persetujuan promo, ekspor CSV.', 'toko online pelanggan akun daftar member promo ekspor csv'],
+            AffiliateResource::class => ['sales', 'Program afiliasi toko: anggota, komisi, siap bayar, dan pengaturan angka program. Bawaan mati.', 'afiliasi affiliate partner komisi referral reseller tautan ref bayar'],
 
             WaChannelResource::class => ['channels', 'Hubungkan nomor WhatsApp lewat scan QR atau WhatsApp Business API.', 'wa whatsapp nomor qr scan gateway label business api'],
             TrackingSettings::class => ['channels', 'Pixel dan konversi Meta, TikTok, dan Google untuk iklan Anda.', 'pixel meta facebook instagram tiktok google ga4 capi konversi event iklan'],
