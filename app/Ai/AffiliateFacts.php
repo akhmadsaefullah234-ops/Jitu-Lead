@@ -34,6 +34,6 @@ final class AffiliateFacts
             .($s->monthlyBonusAmount() > 0 ? '- Bonus '.$s->monthlyBonusPackages().' paket diterima dalam sebulan: '.$rp($s->monthlyBonusAmount()).".\n" : '')
             .($s->buyerDiscount() > 0 ? '- Pembeli lewat tautan afiliasi dapat potongan '.$rp($s->buyerDiscount()).".\n" : '')
             .'- Komisi sah setelah paket diterima + '.$s->holdDays().' hari tanpa retur; dibayar tiap '.$s->payoutDay().' bila minimal '.$rp($s->minPayout()).".\n"
-            .'Jangan menjanjikan komisi, syarat, atau pengecualian lain. Jangan menyebut data afiliasi siapa pun. Pertanyaan afiliasi selain fakta di atas (misalnya status komisi, pembayaran, kerja sama khusus): serahkan ke admin.';
+            .'Jangan menjanjikan komisi, penghasilan pasti, syarat, atau pengecualian lain. Jangan menyebut data afiliasi siapa pun. Pertanyaan afiliasi selain fakta di atas (misalnya status komisi, pembayaran, kerja sama khusus): serahkan ke admin.';
     }
 }

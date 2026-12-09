@@ -186,3 +186,33 @@ pertama kali (`ProgramSettings::PROPOSAL`). Komisi + tambahan tingkat tertinggi 
   Peringkat hanya nama panggilan + jumlah paket.
 - Panduan: tutorial pemilik `resources/tutorials/afiliasi-toko.php`; panduan afiliasi di dasbor ("Panduan singkat")
   dan `docs/afiliasi-panduan.md`.
+
+## Tawaran afiliasi ke pembeli (Prompt BA, 9-12-2026)
+
+Menggantikan bagian "Penawaran" Prompt Y. Saklar per agensi "Tawarkan afiliasi ke pembeli" di Pengaturan & Alat >
+Afiliasi > Tawaran ke pembeli (`AffiliateOfferPage`, slug `afiliasi-tawaran`), **bawaan mati**, disimpan di
+`affiliate_programs.offer` (`OfferSettings`). Tidak ada pesan selama program afiliasi mati, angkanya belum disimpan,
+atau belum ada komisi produk. Kode: `App\Store\Affiliates\BuyerOffers`, perintah `affiliates:offer-buyers` tiap 5 menit.
+
+- **Siapa**: paket `delivered` minimal N hari (bawaan 3, 1-30) dan paling lama 90 hari lalu (pesanan lama tidak
+  dikirimi massal). Tidak: lead di tahap Batal atau pesanan toko `cancelled`; paket lead dengan riwayat gagal antar,
+  retur, `return_cause`, atau follow-up paket gagal; chat yang AI-nya sedang dijeda (CS mengambil alih) atau
+  diserahkan ke CS (`AiDraft` handoff) 14 hari terakhir; keluhan dalam chat 14 hari terakhir (kata keluhan
+  serah-CS, dan `ReviewText::complaint` sejak paket diterima); nomor tidak valid; nomor yang pernah ditawari, sudah
+  afiliasi, atau pernah menulis STOP/berhenti/jangan kirim/tidak mau/unsubscribe; ada pesan toko lain ke nomor itu
+  dalam 24 jam terakhir. Satu baris `affiliate_offers` per nomor per agensi seumur hidup.
+- **Kapan**: Senin-Sabtu 08.00-20.00 waktu agensi, satu pesan per putaran dengan jeda minimal 4 menit, paling banyak
+  batas harian (bawaan 30, 1-100); sisanya hari berikutnya. Paket diterima paling lama dikirimi lebih dulu.
+- **Lewat**: hanya nomor gateway yang dipakai chat itu (`SendWhatsAppMessage` origin `affiliate_offer`: tanpa pesan
+  perkenalan, tanpa pindah ke nomor gateway cadangan). Bila tidak ada gateway tersambung atau rutenya nomor resmi,
+  pesan ditunda; nomor resmi dan template berbayar tidak pernah dipakai.
+- **Isi**: teks pemilik dengan `{nama}`, `{komisi_terendah}` (komisi produk terendah), `{komisi_tertinggi}` (komisi
+  tertinggi + tambahan tingkat tertinggi), `{tautan}` (`/afiliasi` toko). Simpan ditolak bila ada janji penghasilan
+  (pasti, dijamin, jutaan, ...), tautan pendek pihak ketiga, tautan sendiri, atau tanpa `{tautan}`.
+- **Balasan**: STOP dan sejenisnya dicatat (`opted_out_at`, catatan di lead), tidak dijawab AI, dan nomor itu tidak
+  ditawari lagi; STOP sebelum tawaran juga dicatat selama saklar nyala. Balasan lain dijawab AI seperti biasa dengan
+  `AffiliateFacts` (hanya angka tersimpan, tanpa janji penghasilan; selebihnya ke admin).
+- **Tidak berubah**: tidak ada lead baru, tahap tidak pindah, tidak ada event Meta.
+- **Catatan**: `affiliate_offers` menyimpan hash nomor (`OrderGuard::hash`), waktu, dan hasil, tanpa isi pesan.
+  Halaman menampilkan Terkirim, Daftar (nomor yang ditawari lalu menjadi afiliasi), Berhenti, Gagal, Hari ini, dan
+  20 pengiriman terakhir. Kebijakan privasi toko menyebut tawaran ini selama saklar dan program menyala.
