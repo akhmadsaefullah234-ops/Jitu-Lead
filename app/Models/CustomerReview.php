@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
+use App\Store\PageCache;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -48,7 +49,11 @@ class CustomerReview extends Model
 
     protected static function booted(): void
     {
+        // Approved and allowed reviews are on the store's product pages (Prompt AW): any change renders them again.
+        static::saved(fn (self $review) => PageCache::bump($review->tenant_id));
         static::deleted(function (self $review) {
+            PageCache::bump($review->tenant_id);
+
             if ($review->path) {
                 Storage::disk('local')->delete($review->path);
             }

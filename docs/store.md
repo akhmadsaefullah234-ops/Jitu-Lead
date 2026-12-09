@@ -82,3 +82,25 @@ Satu migrasi, hanya menambah (`2026_12_13_000100_create_store_tables.php`):
 - Pesanan "Perlu dicek CS" memegang stoknya sampai dibatalkan di Pesanan toko atau lead dibatalkan.
 - Ongkir toko memakai Everpro seperti chat; bila Everpro tidak menjawab, checkout meminta pembeli mencoba lagi.
 - Uji beban: `scripts/store-load-test.js` (k6), **hanya untuk lingkungan uji**.
+
+## Tampilan marketplace (Prompt AW, 9-12-2026)
+
+Hanya tampilan `resources/views/store/*` dan data baca untuknya; harga, ongkir, stok, pesanan, anti-penyalahgunaan,
+event Meta, dan gerbang host tidak berubah.
+
+- Kepala menempel (logo/nama, kotak cari juga di HP, ikon keranjang dengan jumlah); navigasi bawah HP (Beranda,
+  Kategori, Keranjang, Chat WhatsApp). Halaman produk dan checkout memakai bilah beli/bayar sendiri di bawah.
+- Beranda: banner (gambar beranda bila ada), keunggulan yang hanya muncul bila benar (promo ongkir dari produk,
+  COD/transfer dari pengaturan, WhatsApp), pintasan kategori, "Produk pilihan" (`store_featured`), "Semua produk".
+  Halaman baru `/kategori`.
+- Kartu: foto persegi tanpa terpotong + kerangka saat memuat, nama 2 baris, harga coret dan persen diskon, lencana
+  ongkir dari `shipping_promos` produk (`Catalog::shipBadge`), stok menipis/habis dari stok nyata.
+- Produk: galeri geser dengan penunjuk dan thumbnail, varian sebagai tombol (habis dicoret), blok pengiriman/
+  pembayaran/pengembalian, tanya lewat WhatsApp berisi nama produk.
+- Ulasan: hanya `customer_reviews` dengan `status=approved` DAN `permission=granted`, produk itu, dan bila Review
+  Pelanggan agensi menyala. Nama jadi inisial, kutipan lewat `ReviewText::mask`. Berkas di `/ulasan/{id}` (rute toko)
+  hanya untuk ulasan itu dan produk yang tampil di toko; gambar di-encode ulang (tanpa metadata). Selain itu 404.
+  Simpan/hapus ulasan dan saklar Review Pelanggan menaikkan `cache_version`.
+- Keranjang dan checkout: langkah Alamat, Kurir, Pembayaran; galat di dekat isiannya; total di samping "Buat pesanan".
+- `PageCache::TEMPLATE` naik ke 2 agar HTML lama tidak terpakai sesudah deploy.
+- Tidak ada angka terjual, rating, penonton, atau hitung mundur buatan.

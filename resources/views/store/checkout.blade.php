@@ -1,24 +1,59 @@
-@extends('store.layout', ['noindex' => true])
+@extends('store.layout', ['noindex' => true, 'noBottomNav' => true, 'bodyClass' => 'has-bar'])
 @section('content')
     @php
         $parts = \App\LeadForms\FormFields::addressParts($address);
         $label = fn ($p) => \App\LeadForms\FormFields::partLabel($address, $p);
         $hint = fn ($p) => \App\LeadForms\FormFields::partPlaceholder($address, $p);
     @endphp
+    <style>
+        form[data-checkout] { display: grid; gap: 12px; }
+        .steps { display: flex; gap: 4px; margin: 0 0 12px; padding: 0; list-style: none; counter-reset: s; }
+        .steps li { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); position: relative; text-align: center; }
+        .steps li::before { counter-increment: s; content: counter(s); width: 26px; height: 26px; border-radius: 999px; display: grid; place-items: center; background: #e5e7eb; color: var(--muted); font-weight: 700; font-size: 13px; position: relative; z-index: 1; }
+        .steps li + li::after { content: ""; position: absolute; top: 13px; right: 50%; width: 100%; height: 2px; background: #e5e7eb; }
+        .steps li.done::before { content: "✓"; background: var(--ok); color: #fff; }
+        .steps li.done + li::after, .steps li.done::after { background: var(--ok); }
+        .steps li.now { color: var(--ink); font-weight: 600; }
+        .steps li.now::before { background: var(--p); color: #fff; }
+        .stp { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; }
+        .stp b { width: 26px; height: 26px; border-radius: 999px; background: var(--p); color: #fff; display: grid; place-items: center; font-size: 13px; flex: none; }
+        .opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid #d1d5db; border-radius: 10px; padding: 12px; margin-top: 8px; cursor: pointer; background: #fff; }
+        .opt input { margin-top: 3px; accent-color: var(--p); }
+        .opt:has(input:checked) { border-color: var(--p); box-shadow: 0 0 0 1px var(--p); background: color-mix(in srgb, var(--p) 4%, #fff); }
+        .sum td { padding: 4px 0; font-size: 14px; } .sum td + td { text-align: right; }
+        .sum tr.tot td { padding-top: 10px; border-top: 1px dashed var(--line); font-size: 16px; }
+        .two { display: grid; gap: 0 12px; }
+        .sk { background: linear-gradient(100deg, #eef1f5 30%, #f8fafc 50%, #eef1f5 70%); background-size: 200% 100%; animation: shim 1.2s linear infinite; border-radius: 6px; }
+        .alert { background: #fef2f2; border: 1px solid #fecaca; color: var(--bad); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+        .alert:empty { display: none; }
+        .paybar .tot { flex: 1; min-width: 0; }
+        .paybar .tot small { display: block; color: var(--muted); font-size: 12px; }
+        .paybar .tot strong { font-size: 18px; color: var(--a); }
+        .paybar .btn { min-width: 150px; }
+        @media (min-width: 720px) { .two { grid-template-columns: 1fr 1fr; } }
+        @media (min-width: 960px) {
+            form[data-checkout] { grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; align-items: start; }
+            .side { position: sticky; top: 90px; }
+            .paybar { display: grid !important; gap: 10px; }
+            .paybar .btn { width: 100%; }
+        }
+    </style>
     <h1>Checkout</h1>
-    <form data-checkout novalidate style="display:grid;gap:16px">
-        <style>@media (min-width:900px){form[data-checkout]{grid-template-columns:1.3fr 1fr;align-items:start}}.opt{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px;cursor:pointer;background:#fff}.opt:has(input:checked){border-color:var(--p);box-shadow:0 0 0 1px var(--p)}.sum td{padding:4px 0}.sum td+td{text-align:right}</style>
+    <ol class="steps" data-steps aria-label="Langkah"><li class="now" data-step="1">Alamat</li><li data-step="2">Kurir</li><li data-step="3">Pembayaran</li></ol>
+    <form data-checkout novalidate>
+        <div style="display:grid;gap:12px;min-width:0">
+        <div data-errors class="alert" role="alert"></div>
         <div class="box">
-            <div data-errors class="err" role="alert"></div>
-            <label class="l" for="f-nama">Nama penerima</label>
+            <div class="stp"><b>1</b><h2>Alamat pengiriman</h2></div>
+            <div class="two">
+            <div><label class="l" for="f-nama">Nama penerima</label>
             <input class="f" id="f-nama" name="nama" autocomplete="name" maxlength="120" required>
-            <div class="err" data-err="f.nama"></div>
-            <label class="l" for="f-wa">Nomor WhatsApp</label>
+            <div class="err" data-err="f.nama"></div></div>
+            <div><label class="l" for="f-wa">Nomor WhatsApp</label>
             <input class="f" id="f-wa" name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" placeholder="0812xxxxxxxx" maxlength="20" required>
             <div class="muted" style="font-size:12px">Konfirmasi pesanan dan resi dikirim ke nomor ini.</div>
-            <div class="err" data-err="f.whatsapp"></div>
-
-            <h2 style="margin-top:20px">Alamat pengiriman</h2>
+            <div class="err" data-err="f.whatsapp"></div></div>
+            </div>
             @if ($regions)
                 @foreach (['provinsi', 'kota', 'kecamatan', 'kelurahan'] as $level)
                     <label class="l" for="a-{{ $level }}">{{ $label($level) }}</label>
@@ -48,29 +83,36 @@
             {{-- Robot trap (App\LeadForms\SpamGuard): hidden from people and from autofill. --}}
             <div style="display:none" aria-hidden="true"><input name="{{ $spam['trap'] }}" tabindex="-1" autocomplete="off"></div>
         </div>
-        <div style="display:grid;gap:16px">
             <div class="box">
-                <h2 style="margin-top:0">Kurir</h2>
-                <div data-couriers class="muted">Isi alamat untuk melihat ongkir.</div>
+                <div class="stp"><b>2</b><h2>Kurir</h2></div>
+                <div data-couriers class="muted" style="font-size:14px">Lengkapi alamat untuk melihat pilihan kurir dan ongkir.</div>
                 <div class="err" data-err="kurir"></div>
-                <h2>Pembayaran</h2>
+            </div>
+            <div class="box">
+                <div class="stp"><b>3</b><h2>Pembayaran</h2></div>
                 @foreach ($payments as $p)
                     <label class="opt"><input type="radio" name="bayar" value="{{ $p }}" @checked($loop->first)><span><strong>{{ $p === 'cod' ? 'COD (bayar di tempat)' : 'Transfer bank' }}</strong><br>
                         <span class="muted" style="font-size:13px">{{ $p === 'cod' ? ($codConfirm ? 'Bayar saat paket diterima. Kami minta konfirmasi lewat WhatsApp sebelum dikirim.' : 'Bayar saat paket diterima.') : 'Nomor rekening dan nominal (dengan kode unik bila ada) tampil setelah pesanan dibuat dan dikirim ke WhatsApp.' }}</span></span></label>
                 @endforeach
                 <div class="err" data-err="bayar"></div>
             </div>
+        </div>
+        <div class="side" style="display:grid;gap:12px">
             <div class="box">
-                <h2 style="margin-top:0">Ringkasan</h2>
-                <div data-lines class="muted">Memuat…</div>
-                <table class="sum" style="width:100%;border-top:1px solid var(--line);margin-top:8px;padding-top:8px">
-                    <tr><td>Subtotal</td><td data-sub>-</td></tr>
-                    <tr><td>Ongkir</td><td data-ship>-</td></tr>
-                    <tr><td><strong>Total</strong></td><td><strong data-total>-</strong></td></tr>
+                <h2 style="margin-bottom:8px">Ringkasan pesanan</h2>
+                <div data-lines class="muted"><div class="sk" style="height:14px;margin:6px 0"></div><div class="sk" style="height:14px;width:60%"></div></div>
+                <table class="sum" style="width:100%;border-top:1px solid var(--line);margin-top:10px;padding-top:6px">
+                    <tr><td class="muted">Subtotal</td><td data-sub>-</td></tr>
+                    <tr><td class="muted">Ongkir</td><td data-ship>-</td></tr>
+                    <tr class="tot"><td><strong>Total</strong></td><td><strong data-total>-</strong></td></tr>
                 </table>
-                <p class="muted" style="font-size:12px">Harga, ongkir, dan total dihitung oleh sistem dari katalog toko.</p>
+                <p class="muted" style="font-size:12px;margin-bottom:0">Harga, ongkir, dan total dihitung oleh sistem dari katalog toko.</p>
                 <div class="err" data-err="cart"></div>
-                <button class="btn alt block" type="submit" data-submit disabled>Buat pesanan</button>
+                <div class="buybar paybar">
+                    <div class="tot"><small>Total bayar</small><strong data-total>-</strong></div>
+                    <button class="btn alt" type="submit" data-submit disabled>Buat pesanan</button>
+                </div>
+                <p class="muted" data-hint style="font-size:12px;margin:8px 0 0;text-align:center">Lengkapi alamat dan pilih kurir untuk membuat pesanan.</p>
             </div>
         </div>
     </form>
@@ -88,13 +130,21 @@
         return a;
     }
     function lines(cart) {
-        document.querySelector('[data-lines]').innerHTML = cart.lines.map(function (l) { return '<div class="row" style="justify-content:space-between;font-size:14px"><span>' + esc(l.name) + (l.variant ? ' (' + esc(l.variant) + ')' : '') + ' × ' + l.quantity + (l.error ? '<br><span class="err">' + esc(l.error) + '</span>' : '') + '</span><span>' + esc(l.line_total_text) + '</span></div>'; }).join('') || '<p class="muted">Keranjang kosong. <a href="/produk">Belanja</a></p>';
+        document.querySelector('[data-lines]').innerHTML = cart.lines.map(function (l) { return '<div class="row" style="justify-content:space-between;align-items:flex-start;font-size:14px;color:var(--ink);padding:4px 0"><span style="min-width:0;overflow-wrap:anywhere">' + esc(l.name) + (l.variant ? ' (' + esc(l.variant) + ')' : '') + ' × ' + l.quantity + (l.error ? '<br><span class="err">' + esc(l.error) + '</span>' : '') + '</span><span style="white-space:nowrap">' + esc(l.line_total_text) + '</span></div>'; }).join('') || '<p class="muted">Keranjang kosong. <a href="/produk">Belanja</a></p>';
         document.querySelector('[data-sub]').textContent = cart.subtotal_text;
     }
     function totals() {
         var o = picked; document.querySelector('[data-ship]').innerHTML = o ? (o.normal_text ? '<span class="was">' + esc(o.normal_text) + '</span> ' : '') + esc(o.ongkir_text) : '-';
-        document.querySelector('[data-total]').textContent = o ? o.total_text : '-';
+        document.querySelectorAll('[data-total]').forEach(function (el) { el.textContent = o ? o.total_text : '-'; });
         document.querySelector('[data-submit]').disabled = !o;
+        document.querySelector('[data-hint]').hidden = !!o;
+        steps();
+    }
+    // The steps at the top: address done once couriers are priced, courier done once one is picked, then payment.
+    function steps() {
+        var done = [!!form.querySelector('[data-couriers] input'), !!picked, !!picked && !!form.querySelector('[name=bayar]:checked')];
+        var now = done.indexOf(false);
+        document.querySelectorAll('[data-step]').forEach(function (li, i) { li.className = done[i] && (now === -1 || i < now) ? 'done' : (i === now ? 'now' : ''); });
     }
     function quote() {
         clearTimeout(timer);
@@ -105,7 +155,7 @@
                 if (!r.ok) { picked = null; box.textContent = r.pesan || 'Isi alamat untuk melihat ongkir.'; totals(); return; }
                 var keep = picked && r.options.find(function (o) { return o.kurir === picked.kurir; });
                 picked = keep || r.options.find(function (o) { return o.utama; }) || r.options[0];
-                box.innerHTML = r.options.map(function (o, i) { return '<label class="opt"><input type="radio" name="kurir" value="' + i + '"' + (o.kurir === picked.kurir ? ' checked' : '') + '><span style="flex:1"><strong>' + esc(o.kurir) + '</strong>' + (o.promo ? '<br><span class="muted" style="font-size:12px">' + esc(o.promo) + '</span>' : '') + '</span><span>' + (o.normal_text ? '<span class="was">' + esc(o.normal_text) + '</span> ' : '') + esc(o.ongkir_text) + '</span></label>'; }).join('');
+                box.innerHTML = r.options.map(function (o, i) { return '<label class="opt"><input type="radio" name="kurir" value="' + i + '"' + (o.kurir === picked.kurir ? ' checked' : '') + '><span style="flex:1"><strong>' + esc(o.kurir) + '</strong>' + (o.promo ? '<br><span class="muted" style="font-size:12px">' + esc(o.promo) + '</span>' : '') + '</span><span style="white-space:nowrap">' + (o.normal_text ? '<span class="was">' + esc(o.normal_text) + '</span> ' : '') + esc(o.ongkir_text) + '</span></label>'; }).join('');
                 box.querySelectorAll('input').forEach(function (r2) { r2.addEventListener('change', function () { picked = r.options[+r2.value]; totals(); }); });
                 totals();
             });
@@ -133,10 +183,13 @@
         region('provinsi', null);
     }
     form.querySelectorAll('[data-part]').forEach(function (el) { el.addEventListener('input', quote); });
+    form.querySelectorAll('.f').forEach(function (el) { el.addEventListener('input', function () { el.classList.remove('bad'); }); });
+    form.querySelectorAll('[name=bayar]').forEach(function (el) { el.addEventListener('change', steps); });
     form.addEventListener('submit', function (e) {
         e.preventDefault();
         var btn = document.querySelector('[data-submit]'); btn.disabled = true; btn.textContent = 'Memproses…';
         form.querySelectorAll('[data-err]').forEach(function (el) { el.textContent = ''; });
+        form.querySelectorAll('.f.bad').forEach(function (el) { el.classList.remove('bad'); });
         document.querySelector('[data-errors]').textContent = '';
         var body = Object.assign({}, Toko.attr(), { k: KEY, lf_ts: STAMP, cart: Toko.cart(), bayar: (form.querySelector('[name=bayar]:checked') || {}).value, kurir: picked ? picked.kurir : null,
             f: { nama: form.nama.value, whatsapp: form.whatsapp.value, alamat: address(), catatan: form.catatan.value } });
@@ -144,10 +197,16 @@
         Toko.post('/checkout', body).then(function (r) {
             if (r.ok) { Toko.clear(); location.href = r.url; return; }
             var all = [];
-            Object.keys(r.errors || {}).forEach(function (k) { var msg = [].concat(r.errors[k]).join(' '), el = form.querySelector('[data-err="' + k + '"]') || form.querySelector('[data-err="' + k.split('.').slice(0, 2).join('.') + '"]'); if (el) { el.textContent = msg; } all.push(msg); });
+            var first = null, shown = [];
+            Object.keys(r.errors || {}).forEach(function (k) {
+                var msg = [].concat(r.errors[k]).join(' '), el = form.querySelector('[data-err="' + k + '"]') || form.querySelector('[data-err="' + k.split('.').slice(0, 2).join('.') + '"]');
+                if (el) { el.textContent = msg; shown.push(msg); var input = el.previousElementSibling; if (input && !input.classList.contains('f')) { input = input.previousElementSibling; } if (input && input.classList.contains('f')) { input.classList.add('bad'); } first = first || el; } else { all.push(msg); }
+            });
             if (r._status === 429) all.push('Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.');
+            if (shown.length && !all.length) { all.push('Periksa lagi isian yang ditandai merah.'); }
             document.querySelector('[data-errors]').textContent = all.join(' ');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            var target = first || document.querySelector('[data-errors]');
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
             btn.disabled = false; btn.textContent = 'Buat pesanan';
         }).catch(function () { btn.disabled = false; btn.textContent = 'Buat pesanan'; document.querySelector('[data-errors]').textContent = 'Koneksi terputus. Coba lagi.'; });
     });

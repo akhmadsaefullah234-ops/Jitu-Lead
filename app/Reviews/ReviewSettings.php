@@ -3,6 +3,7 @@
 namespace App\Reviews;
 
 use App\Models\Tenant;
+use App\Store\PageCache;
 use App\Support\CurrentTenant;
 
 /**
@@ -45,5 +46,6 @@ final class ReviewSettings
         }
 
         $tenant->forceFill(['ai_settings' => $values])->save();
+        PageCache::bump($tenant->getKey());
     }
 }
