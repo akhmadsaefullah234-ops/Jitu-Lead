@@ -9,7 +9,7 @@
         @if ($product['category'])<a href="/kategori/{{ $product['category_slug'] }}">{{ $product['category'] }}</a> ›@endif
         {{ $product['name'] }}</p>
     <div style="display:grid;gap:16px" class="pd">
-        <style>@media (min-width:900px){.pd{grid-template-columns:1.1fr 1fr;align-items:start}}.gal{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:8px;border-radius:12px}.gal img{flex:none;width:100%;aspect-ratio:1/1;object-fit:cover;scroll-snap-align:center;border-radius:12px;background:#f1f5f9}.vs{display:flex;flex-wrap:wrap;gap:8px}.vs label{border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer;background:#fff}.vs input{position:absolute;opacity:0}.vs input:checked+span{font-weight:700}.vs label:has(input:checked){border-color:var(--p);box-shadow:0 0 0 1px var(--p)}.vs label.out{opacity:.45;text-decoration:line-through}</style>
+        <style>@media (min-width:900px){.pd{grid-template-columns:1.1fr 1fr;align-items:start}}.gal{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:8px;border-radius:12px}.gal img{flex:none;width:100%;height:auto;aspect-ratio:1/1;object-fit:contain;scroll-snap-align:center;border-radius:12px;background:#f1f5f9}.vs{display:flex;flex-wrap:wrap;gap:8px}.vs label{border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer;background:#fff}.vs input{position:absolute;opacity:0}.vs input:checked+span{font-weight:700}.vs label:has(input:checked){border-color:var(--p);box-shadow:0 0 0 1px var(--p)}.vs label.out{opacity:.45;text-decoration:line-through}</style>
         <div>
             @if ($product['images'] === [])
                 <div style="aspect-ratio:1/1;background:#f1f5f9;border-radius:12px"></div>

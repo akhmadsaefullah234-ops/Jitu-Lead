@@ -43,8 +43,8 @@
         h2 { font-size: 18px; margin: 24px 0 12px; }
         .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
         .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; text-decoration: none; display: flex; flex-direction: column; }
-        .card .ph { aspect-ratio: 1 / 1; background: #f1f5f9; position: relative; }
-        .card .ph img { width: 100%; height: 100%; object-fit: cover; }
+        .card .ph { aspect-ratio: 1 / 1; background: #f1f5f9; position: relative; overflow: hidden; }
+        .card .ph img { display: block; width: 100%; height: 100%; object-fit: contain; }
         .card .bd { padding: 10px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
         .card .nm { font-size: 14px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
         .price { font-weight: 700; color: var(--a); }
