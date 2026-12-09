@@ -21,7 +21,7 @@
                             <td style="padding:.4rem .5rem">{{ number_format($r['visitors'], 0, ',', '.') }}</td>
                             <td style="padding:.4rem .5rem">{{ number_format($r['leads'], 0, ',', '.') }}</td>
                             <td style="padding:.4rem .5rem">{{ $r['rate'] === null ? '-' : number_format($r['rate'], 1, ',', '.').'%' }}</td>
-                            <td style="padding:.4rem .5rem">{{ $r['closings'] }}</td>
+                            <td style="padding:.4rem .5rem">{{ $r['closings'] }}@if (($r['affiliate_closings'] ?? 0) > 0)<br><small style="color:var(--gray-500)">+{{ $r['affiliate_closings'] }} lewat afiliasi (tidak dihitung)</small>@endif</td>
                             <td style="padding:.4rem .5rem">{{ $r['failed'] }}</td>
                             <td style="padding:.4rem .5rem">{{ \App\LandingPages\AbTest::money($r['spend']) }}</td>
                             <td style="padding:.4rem .5rem">{{ \App\LandingPages\AbTest::money($r['cost_per_closing']) }}</td>

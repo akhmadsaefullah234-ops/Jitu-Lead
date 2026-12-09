@@ -175,6 +175,8 @@
                 <a href="/kategori">Kategori</a>
                 <a href="/akun">Akun saya</a>
                 @foreach ($pages as $slug => $label)<a href="/{{ $slug }}">{{ $label }}</a>@endforeach
+                {{-- Prompt AY: only while the agency's affiliate programme is on (turning it on or off renews the cached pages). --}}
+                @if (\App\Models\AffiliateProgram::live() !== null)<a href="/afiliasi">Program afiliasi</a>@endif
             </div>
             @if ($chatUrl)<a class="btn wa" href="https://wa.me/{{ $wa }}" rel="noopener">Chat WhatsApp</a>@endif
             @if (filled($brand->get('footer')))<p>{{ $brand->get('footer') }}</p>@endif

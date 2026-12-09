@@ -344,6 +344,7 @@ class AccountController extends Controller
         return match ($this->nextKey($request)) {
             'checkout' => '/checkout',
             'simpan' => '/akun/alamat/baru?simpan=1',
+            'afiliasi' => '/afiliasi/gabung',
             default => null,
         };
     }
@@ -352,7 +353,7 @@ class AccountController extends Controller
     {
         $value = $request->input('lanjut', $request->query('lanjut'));
 
-        return in_array($value, ['checkout', 'simpan'], true) ? $value : null;
+        return in_array($value, ['checkout', 'simpan', 'afiliasi'], true) ? $value : null;
     }
 
     private function nextQuery(Request $request): string

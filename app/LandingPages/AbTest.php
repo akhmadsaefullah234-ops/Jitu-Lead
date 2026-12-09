@@ -8,6 +8,7 @@ use App\Models\LandingPage;
 use App\Models\Lead;
 use App\Models\Shipment;
 use App\Models\Stage;
+use App\Models\StoreOrder;
 use App\Shipping\Carriers\ShipmentStatus;
 use App\Shipping\ShippingQuote;
 use Illuminate\Http\Request;
@@ -99,7 +100,10 @@ class AbTest
 
             $leads = Lead::query()->where('landing_page_id', $page->getKey())->where('ab_variant', $variant);
             $count = (clone $leads)->count();
-            $closings = (clone $leads)->where(fn ($q) => $q->whereIn('stage_id', $closingStages)->orWhereNotNull('shipped_at'))->count();
+            $closed = (clone $leads)->where(fn ($q) => $q->whereIn('stage_id', $closingStages)->orWhereNotNull('shipped_at'));
+            // Prompt AY: a closing through a store affiliate link is not the ad's closing; counted apart, not in the cost per closing.
+            $affiliate = (clone $closed)->whereIn('id', StoreOrder::query()->whereNotNull('affiliate_id')->where('status', '!=', StoreOrder::CANCELLED)->select('lead_id'))->count();
+            $closings = (clone $closed)->count() - $affiliate;
             $failed = Shipment::query()->whereIn('lead_id', (clone $leads)->select('id'))
                 ->whereIn('status', [ShipmentStatus::DELIVERY_FAILED, ShipmentStatus::RETURNING, ShipmentStatus::RETURNED])->distinct()->count('lead_id');
             $spend = isset($test['spend_'.strtolower($variant)]) && $test['spend_'.strtolower($variant)] !== '' ? (int) $test['spend_'.strtolower($variant)] : null;
@@ -108,7 +112,7 @@ class AbTest
             $rows[] = [
                 'variant' => $variant, 'page' => (string) $page->title, 'visitors' => $visitors, 'leads' => $count,
                 'rate' => $visitors > 0 ? round($count / $visitors * 100, 1) : null,
-                'closings' => $closings, 'failed' => $failed, 'spend' => $spend,
+                'closings' => $closings, 'affiliate_closings' => $affiliate, 'failed' => $failed, 'spend' => $spend,
                 'cost_per_closing' => $spend !== null && $closings > 0 ? (int) round($spend / $closings) : null,
             ];
         }

@@ -51,6 +51,21 @@ return [
         'cookie' => env('STORE_CUSTOMER_COOKIE', '__Host-toko_akun'),
     ],
 
+    // Affiliate programme (Prompt AY). Off per agency until its owner saves the amounts and switches it on (Pengaturan &
+    // Alat > Afiliasi); every amount lives there, not here. See docs/store.md "Afiliasi".
+    'affiliates' => [
+        // The last affiliate link clicked counts for this many days.
+        'attribution_days' => 30,
+        // The attribution cookie, set only when an affiliate link is opened. __Host-: this exact host, HTTPS, path /.
+        'cookie' => env('STORE_AFFILIATE_COOKIE', '__Host-toko_ref'),
+        // Commission + highest tier extra of one package may not pass this (the ad cost of one closing).
+        'max_per_package' => (int) env('STORE_AFFILIATE_MAX_PER_PACKAGE', 80000),
+        // Sign-ups per visitor (IP) per day, besides the route rate limit.
+        'joins_per_ip_per_day' => (int) env('STORE_AFFILIATE_JOINS_PER_IP_PER_DAY', 5),
+        // Rows on the monthly leaderboard (nickname and package count only).
+        'leaderboard' => 10,
+    ],
+
     // Product photos: the longest side of the large and the small (list, thumbnail) picture.
     'image_edge' => 1200,
     'thumb_edge' => 480,

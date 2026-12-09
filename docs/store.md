@@ -138,3 +138,51 @@ tidak berubah. Harga, ongkir, stok, `OrderGuard`, alur CRM, event Meta, dan land
   / setuju promo / tanpa alamat, jumlah pesanan dan total belanja (pesanan batal tidak dihitung), ekspor CSV hanya admin.
 - **Kebijakan privasi**: bagian "Akun pelanggan" selalu tampil, juga di bawah teks privasi buatan agensi.
 - `PageCache::TEMPLATE` naik ke 3 (ikon akun di kepala halaman).
+
+## Afiliasi "Quicker Partner" (Prompt AY, 9-12-2026)
+
+Menggantikan Prompt Y. Saklar per agensi (`affiliate_programs.enabled`), **bawaan mati**, dan tidak bisa dinyalakan
+sebelum pemilik menyimpan angka program sekali (`configured_at`). Semua angka (komisi per produk, tingkat, bonus,
+potongan pembeli, minimal bayar, masa tahan, paket contoh, hari bayar, contoh caption) adalah pengaturan pemilik di
+Pengaturan & Alat > Afiliasi > Pengaturan program (`AffiliateSettingsPage`); usulan Prompt AY hanya mengisi formulir
+pertama kali (`ProgramSettings::PROPOSAL`). Komisi + tambahan tingkat tertinggi per paket maksimal
+`store.affiliates.max_per_package` (Rp80.000). Harga, ongkir, stok, `OrderGuard`, dan alur CRM tidak berubah.
+
+- **Data** (migrasi `2026_12_22_000100_create_affiliate_tables.php`, hanya menambah): `affiliate_programs`,
+  `affiliates` (satu per nomor per agensi, `phone_hash` = hash akun pelanggan AX, kode unik, rekening `encrypted`),
+  `affiliate_clicks`, `affiliate_commissions`, `affiliate_payouts`; `store_orders.affiliate_id` + `affiliate_discount`.
+- **Halaman** (`AffiliateController`, `resources/views/store/affiliate/*`): `/afiliasi` dan `/afiliasi/syarat` publik
+  dan di-cache seperti halaman lain; `/afiliasi/gabung`, `/afiliasi/dasbor`, `/afiliasi/berhenti` memakai sesi
+  pelanggan Prompt AX (`no-store`, `noindex`, POST hanya same-origin). Semua 404 selama program mati. Tautan
+  "Program afiliasi" di kaki halaman dan bagian "Program afiliasi" di Kebijakan privasi hanya tampil saat program
+  menyala; menyimpan program menaikkan `cache_version`.
+- **Atribusi** (`AffiliateLinks`): halaman toko mana pun dengan `?ref=KODE` dan tautan pendek `/a/KODE`. Hanya tautan
+  afiliasi aktif yang mencatat klik, memasang cookie `__Host-toko_ref` (token acak, DB menyimpan SHA-256, 30 hari,
+  HttpOnly, Secure, Lax) lalu mengalihkan ke halaman yang sama tanpa `?ref=`. Klik terakhir menang. Halaman publik
+  lain tetap tanpa Set-Cookie dan tetap `public`. Checkout membaca afiliasi dari cookie saja (`Referral`); `?ref=`
+  di body tetap disimpan di `store_orders.ref` seperti dulu.
+- **Rujuk diri sendiri** ditolak (`Referral::selfReferral`): nomor pembeli = nomor afiliasi, browser masuk sebagai
+  afiliasi, perangkat (HMAC IP + user agent) yang pernah membuka dasbor afiliasi, atau jalan + kota sama dengan alamat
+  tersimpan/pesanan afiliasi. Pesanan tetap dibuat tanpa potongan; baris komisinya `void` dengan alasan.
+- **Potongan pembeli** mengurangi harga, bukan komisi: hanya bila pesanan berisi produk program. `RecordOrder` membaca
+  potongan dari `store_orders.affiliate_discount` pesanan lead itu (bukan dari input AI), jadi total CRM, instruksi
+  transfer, dan nilai Purchase memakai harga setelah potongan.
+- **Komisi** (`Commissions`, perintah `affiliates:settle` tiap jam): satu baris `order` per pesanan, nilai dan tabel
+  tingkat dibekukan saat pesanan dibuat. Menunggu → sah bila paket `delivered` dan lewat masa tahan; gugur bila
+  pesanan batal, paket gagal antar / kembali, atau stok retur diterima. Paket pesanan = pengiriman pertama lead
+  sesudah pesanan (cara yang sama dengan "Pesanan saya"). Bulan = bulan paket diterima; tingkat dihitung dari paket
+  diterima bulan itu dan tambahan tingkat ditambahkan sebagai baris `tier` (tidak pernah ditarik). Bonus penjualan
+  pertama (sekali) dan bonus bulanan (sekali per bulan) baris sendiri.
+- **Pembayaran manual**: Afiliasi > Siap bayar (`AffiliatePayoutResource`) menampilkan afiliasi dengan komisi sah ≥
+  minimal beserta rekening (satu-satunya tempat rekening lengkap tampil). "Tandai dibayar" membuat `affiliate_payouts`
+  dan menandai semua baris sah saat itu `paid`. Tidak ada transfer otomatis.
+- **CRM**: Afiliasi (`AffiliateResource`, admin saja): tingkat, klik, pesanan, diterima, komisi, status, Rincian,
+  Aktifkan, Tangguhkan (bisa menggugurkan komisi menunggu), Paket contoh dikirim, Ekspor CSV (tanpa rekening dan
+  nomor). Pesanan toko menampilkan kolom "Afiliasi perujuk". Laporan menampilkan "Closing lewat afiliasi" dan sumber
+  "Afiliasi toko"; laporan uji A/B tidak menghitung closing afiliasi dalam biaya per closing.
+- **AI**: `App\Ai\AffiliateFacts` hanya menyebut angka yang tersimpan saat program menyala; pertanyaan lain diserahkan
+  ke admin. Tidak ada data afiliasi siapa pun di prompt.
+- **Dasbor afiliasi** tidak pernah menampilkan nama, nomor, atau alamat pembeli; rekening hanya bank + 4 angka akhir.
+  Peringkat hanya nama panggilan + jumlah paket.
+- Panduan: tutorial pemilik `resources/tutorials/afiliasi-toko.php`; panduan afiliasi di dasbor ("Panduan singkat")
+  dan `docs/afiliasi-panduan.md`.

@@ -20,6 +20,7 @@ use App\Regions\RegionDirectory;
 use App\Shipping\Regions;
 use App\Shipping\Shipping;
 use App\Shipping\ShippingQuote;
+use App\Store\Affiliates\Referral;
 use App\Support\PhoneNumber;
 use App\Tracking\PipelineConversions;
 use Illuminate\Http\Request;
@@ -71,7 +72,7 @@ final class PlaceOrder
             ...FormFields::rules($fields),
             'bayar' => ['required', 'in:'.implode(',', $settings->payments())],
             'kurir' => ['nullable', 'string', 'max:80'],
-            // ?ref= of a later affiliate programme: kept, not used yet.
+            // ?ref= the page sent: kept on the order as before; the affiliate counted comes from the cookie (Prompt AY).
             'ref' => ['nullable', 'string', 'max:40', 'regex:/^[A-Za-z0-9_-]+$/'],
             'event_id' => ['nullable', 'string', 'max:64', 'regex:/^[A-Za-z0-9_-]+$/'],
             'utm_source' => ['nullable', 'string', 'max:200'], 'utm_medium' => ['nullable', 'string', 'max:200'], 'utm_campaign' => ['nullable', 'string', 'max:200'],
@@ -132,7 +133,11 @@ final class PlaceOrder
             return $this->fail('kurir', 'Ongkir ke alamat ini belum bisa dihitung otomatis. Periksa alamatnya, atau pesan lewat WhatsApp.');
         }
 
-        $total = $subtotal + $option->price;
+        // Prompt AY: the affiliate this checkout counts for, from the attribution cookie only. Its buyer discount lowers
+        // the price (never the commission); a self-referral gets no discount and its commission line is void.
+        $referral = Referral::resolve($request, $phone, $parts, $address, $cart['lines']);
+        $discount = min((int) ($referral['discount'] ?? 0), $subtotal);
+        $total = $subtotal + $option->price - $discount;
         $payment = (string) $data['bayar'];
 
         if (($why = OrderGuard::refuse($store, $phone, (string) $request->ip(), $payment, $total)) !== null) {
@@ -175,16 +180,21 @@ final class PlaceOrder
         ], fn ($v) => $v !== null && $v !== '');
 
         try {
-            $order = DB::transaction(function () use ($cart, $lead, $key, $status, $subtotal, $option, $total, $payment, $campaign, $data, $phone, $request, $crm, $answers) {
+            $order = DB::transaction(function () use ($cart, $lead, $key, $status, $subtotal, $option, $total, $payment, $campaign, $data, $phone, $request, $crm, $answers, $referral, $discount) {
                 $order = StoreOrder::query()->create([
                     'lead_id' => $lead->getKey(), 'number' => self::number(), 'token' => Str::random(40), 'idempotency_key' => $key, 'status' => $status,
                     'items' => array_map(fn ($l) => array_intersect_key($l, array_flip(['product_id', 'variant_id', 'name', 'variant', 'price', 'quantity', 'line_total'])), $cart['lines']),
                     'subtotal' => $subtotal, 'shipping_cost' => $option->price, 'shipping_discount' => $option->discount(), 'total' => $total, 'payment_type' => $payment,
                     'courier' => $option->courier, 'campaign' => $campaign ?: null, 'ref' => $data['ref'] ?? null,
+                    'affiliate_id' => $referral !== null && $referral['self'] === null ? $referral['affiliate']->getKey() : null, 'affiliate_discount' => $discount,
                     'phone_hash' => OrderGuard::hash($phone), 'ip_hash' => OrderGuard::hash((string) $request->ip()),
                     'note' => filled($answers['lead']['note'] ?? null) ? mb_substr((string) $answers['lead']['note'], 0, 500) : null, 'crm_order' => $crm,
                 ]);
                 $this->stock->take(Cart::stockLines($cart['lines']), $lead, $order, 'store');
+
+                if ($referral !== null) {
+                    Referral::record($order, $referral);
+                }
 
                 return $order;
             });
@@ -210,6 +220,8 @@ final class PlaceOrder
         $actor = $lead->owner ?? $lead->tenant->activeUsers()->wherePivot('role', Role::Admin->value)->first();
         $lines = implode(', ', array_map(fn ($l) => trim($l['name'].' '.($l['variant'] ?? '')).' x'.$l['quantity'], (array) $order->items));
         $summary = 'Pesanan toko '.$order->number.': '.$lines.'. Total '.ShippingQuote::rupiah((int) $order->total).' ('.($order->payment_type === 'cod' ? 'COD' : 'transfer').').'
+            .($order->affiliate_discount > 0 ? ' Potongan afiliasi '.ShippingQuote::rupiah((int) $order->affiliate_discount).'.' : '')
+            .($order->affiliate_id !== null ? ' Lewat afiliasi '.$order->affiliate?->nickname.' ('.$order->affiliate?->code.').' : '')
             .(filled($order->ref) ? ' Kode ref: '.$order->ref.'.' : '');
 
         if ($order->status === StoreOrder::REVIEW) {

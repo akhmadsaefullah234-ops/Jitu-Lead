@@ -90,6 +90,7 @@
                 <table class="sum" style="width:100%;border-top:1px solid var(--line);margin-top:10px;padding-top:6px">
                     <tr><td class="muted">Subtotal</td><td data-sub>-</td></tr>
                     <tr><td class="muted">Ongkir</td><td data-ship>-</td></tr>
+                    <tr data-disc-row hidden><td class="muted">Potongan afiliasi</td><td data-disc>-</td></tr>
                     <tr class="tot"><td><strong>Total</strong></td><td><strong data-total>-</strong></td></tr>
                 </table>
                 <p class="muted" style="font-size:12px;margin-bottom:0">Harga, ongkir, dan total dihitung oleh sistem dari katalog toko.</p>
@@ -136,6 +137,7 @@
                 if (r.cart) lines(r.cart);
                 var box = document.querySelector('[data-couriers]');
                 if (!r.ok) { picked = null; box.textContent = r.pesan || 'Isi alamat untuk melihat ongkir.'; totals(); return; }
+                var dr = document.querySelector('[data-disc-row]'); dr.hidden = !r.potongan; document.querySelector('[data-disc]').textContent = r.potongan_text || '';
                 var keep = picked && r.options.find(function (o) { return o.kurir === picked.kurir; });
                 picked = keep || r.options.find(function (o) { return o.utama; }) || r.options[0];
                 box.innerHTML = r.options.map(function (o, i) { return '<label class="opt"><input type="radio" name="kurir" value="' + i + '"' + (o.kurir === picked.kurir ? ' checked' : '') + '><span style="flex:1"><strong>' + esc(o.kurir) + '</strong>' + (o.promo ? '<br><span class="muted" style="font-size:12px">' + esc(o.promo) + '</span>' : '') + '</span><span style="white-space:nowrap">' + (o.normal_text ? '<span class="was">' + esc(o.normal_text) + '</span> ' : '') + esc(o.ongkir_text) + '</span></label>'; }).join('');

@@ -7,6 +7,7 @@ use App\Filament\Concerns\HasReportTabs;
 use App\Filament\Resources\Leads\LeadResource;
 use App\Models\Lead;
 use App\Models\Stage;
+use App\Models\StoreOrder;
 use App\Support\Period;
 use BackedEnum;
 use Filament\Pages\Page;
@@ -114,8 +115,11 @@ class Reports extends Page
             'rate' => $this->rate($won($g)->count(), $g->count()),
         ])->sortByDesc('won')->values();
 
-        $perSource = $leads->groupBy('lead_source_id')->map(fn ($g) => [
-            'name' => $g->first()->source?->name ?? 'Tanpa sumber', 'leads' => $g->count(),
+        // Prompt AY: closings through a store affiliate link stay Purchase in the CRM but are shown apart from the ad sources.
+        $viaAffiliate = array_flip(StoreOrder::query()->whereNotNull('affiliate_id')->where('status', '!=', StoreOrder::CANCELLED)
+            ->whereIn('lead_id', $closed->modelKeys())->distinct()->pluck('lead_id')->all());
+        $perSource = $leads->groupBy(fn (Lead $l) => isset($viaAffiliate[$l->getKey()]) ? 'afiliasi' : (string) $l->lead_source_id)->map(fn ($g, $key) => [
+            'name' => $key === 'afiliasi' ? 'Afiliasi toko' : ($g->first()->source?->name ?? 'Tanpa sumber'), 'leads' => $g->count(),
             'won' => $won($g)->count(), 'rate' => $this->rate($won($g)->count(), $g->count()),
         ])->sortByDesc('leads')->values();
 
@@ -124,6 +128,7 @@ class Reports extends Page
                 'Lead masuk' => number_format($total, 0, ',', '.'),
                 'Closing' => number_format($closed->count(), 0, ',', '.'),
                 'Konversi' => $this->rate($closed->count(), $total),
+            ] + ($viaAffiliate !== [] ? ['Closing lewat afiliasi' => number_format(count($viaAffiliate), 0, ',', '.')] : []) + [
                 'Nilai transaksi' => 'Rp '.number_format((int) $closed->sum('deal_value'), 0, ',', '.'),
             ],
             'funnel' => $funnel, 'max' => $max, 'perAgent' => $perAgent, 'perSource' => $perSource, 'period' => $this->period(),

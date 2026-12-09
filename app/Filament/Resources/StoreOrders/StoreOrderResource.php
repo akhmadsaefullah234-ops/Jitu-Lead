@@ -75,13 +75,17 @@ class StoreOrderResource extends Resource
     {
         $rupiah = fn ($state) => 'Rp'.number_format((int) $state, 0, ',', '.');
 
-        return $table->defaultSort('id', 'desc')->modifyQueryUsing(fn ($query) => $query->with('lead'))->columns([
+        return $table->defaultSort('id', 'desc')->modifyQueryUsing(fn ($query) => $query->with(['lead', 'affiliate', 'commission.affiliate']))->columns([
             TextColumn::make('number')->label('No. pesanan')->searchable()->copyable()->weight('bold'),
             TextColumn::make('lead.name')->label('Pembeli')->searchable()
                 ->url(fn (StoreOrder $r) => $r->lead ? LeadResource::getUrl('edit', ['record' => $r->lead]) : null),
             TextColumn::make('items')->label('Barang')->wrap()
                 ->formatStateUsing(fn ($state, StoreOrder $r) => collect((array) $r->items)->map(fn ($i) => ($i['quantity'] ?? 1).'× '.trim(($i['name'] ?? '').' '.($i['variant'] ?? '')))->implode(', ')),
             TextColumn::make('total')->label('Total')->formatStateUsing($rupiah)->sortable(),
+            // Prompt AY: the affiliate whose link brought the order (a refused self-referral shows as such).
+            TextColumn::make('affiliate_ref')->label('Afiliasi perujuk')->placeholder('-')->wrap()
+                ->state(fn (StoreOrder $r) => $r->affiliate ? $r->affiliate->nickname.' ('.$r->affiliate->code.')'.($r->affiliate_discount > 0 ? ' · potongan '.$rupiah($r->affiliate_discount) : '')
+                    : ($r->commission?->affiliate ? 'Ditolak: '.$r->commission->void_reason.' ('.$r->commission->affiliate->code.')' : null)),
             TextColumn::make('payment_type')->label('Bayar')->badge()->formatStateUsing(fn ($state) => $state === 'cod' ? 'COD' : 'Transfer')->color('gray'),
             TextColumn::make('status')->label('Status')->badge()->formatStateUsing(fn ($state) => StoreOrder::STATUSES[$state] ?? $state)
                 ->color(fn ($state) => match ($state) {

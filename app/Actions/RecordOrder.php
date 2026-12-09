@@ -8,6 +8,7 @@ use App\Automation\StageAutomation;
 use App\Leads\ChatShippingDetails;
 use App\Models\Lead;
 use App\Models\Stage;
+use App\Models\StoreOrder;
 use App\Models\User;
 use App\Payments\PaymentInstructions;
 use App\Shipping\Shipping;
@@ -86,7 +87,11 @@ class RecordOrder
         }
 
         $subtotal = $quote->subtotal();
-        $total = $admin !== null ? (int) $admin['total'] : ($subtotal !== null ? $subtotal + $option->price : null);
+        // Prompt AY: a store order through an affiliate link carries the buyer's discount, read from that store order of
+        // this lead (never from the input, which the AI's tool call also fills).
+        $discount = $admin === null ? self::affiliateDiscount($lead, $order) : 0;
+        $order['potongan'] = $discount;
+        $total = $admin !== null ? (int) $admin['total'] : ($subtotal !== null ? max(0, $subtotal + $option->price - $discount) : null);
         // The city and province are added unless the buyer already wrote them
         $fullAddress = ClosedOrder::address($address, $order['kecamatan'] ?? null, $quote);
 
@@ -144,7 +149,8 @@ class RecordOrder
                 'type' => 'order_recorded',
                 'body' => "Pesanan dicatat oleh {$by}: ".implode(', ', array_map(fn (ShippingItem $i) => trim($i->name.' '.$i->variant).' x'.$i->quantity, $quote->items))
                     .". Ongkir {$option->courier} ".ShippingQuote::rupiah($option->price)
-                    .($option->discount() > 0 ? ' (normal '.ShippingQuote::rupiah($option->normalPrice).', '.$option->promo.')' : '').($total !== null ? ', total '.ShippingQuote::rupiah($total) : '')
+                    .($option->discount() > 0 ? ' (normal '.ShippingQuote::rupiah($option->normalPrice).', '.$option->promo.')' : '')
+                    .((int) ($order['potongan'] ?? 0) > 0 && ! $admin ? ', potongan afiliasi '.ShippingQuote::rupiah((int) $order['potongan']) : '').($total !== null ? ', total '.ShippingQuote::rupiah($total) : '')
                     .match ($payment) {
                         'cod' => '. Bayar di tempat (COD)', 'other' => '. Bayar lainnya (QRIS/e-wallet)', default => '. Bayar transfer'
                     }
@@ -154,11 +160,20 @@ class RecordOrder
                 'meta' => ['ongkir' => $option->price, 'ongkir_normal' => $option->discount() > 0 ? $option->normalPrice : null, 'promo_ongkir' => $option->promo, 'total' => $total,
                     'berat_kg' => $quote->billableKg, 'zona' => $quote->zone, 'pembayaran' => $payment, 'sumber_ongkir' => $quote->source, 'catatan_sumber_ongkir' => $quote->sourceNote,
                     'isi' => $isi] + (($order['pesanan_baru'] ?? false) === true ? ['pesanan_baru' => true] : []) + (isset($order['toko']) ? ['toko' => $order['toko']] : [])
-                    + ($admin ? ['rincian_admin' => true] : []),
+                    + ($admin ? ['rincian_admin' => true] : []) + ((int) ($order['potongan'] ?? 0) > 0 && ! $admin ? ['potongan_afiliasi' => (int) $order['potongan']] : []),
             ]);
 
             return $this->automation->applies() ? $this->automation->orderConfirmed($lead, $payment) : $this->moveToPayment($lead, $actor);
         });
+    }
+
+    private static function affiliateDiscount(Lead $lead, array $order): int
+    {
+        if (! isset($order['toko']) || ! is_numeric($order['toko'])) {
+            return 0;
+        }
+
+        return max(0, (int) StoreOrder::query()->whereKey((int) $order['toko'])->where('lead_id', $lead->getKey())->value('affiliate_discount'));
     }
 
     private function after(Lead $lead, ShippingQuote $quote, $option, ?int $subtotal, ?int $total, string $payment, User $actor, ?string $stage): array

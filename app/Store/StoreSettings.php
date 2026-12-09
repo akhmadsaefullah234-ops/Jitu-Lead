@@ -4,7 +4,9 @@ namespace App\Store;
 
 use App\LandingPages\PageData;
 use App\LandingPages\RichText;
+use App\Models\AffiliateProgram;
 use App\Models\Store;
+use App\Store\Affiliates\ProgramSettings;
 
 /**
  * What an agency sets for its store (Pengaturan & Alat > Toko online): brand, colours, texts, ways of paying, the
@@ -120,7 +122,7 @@ final class StoreSettings
         $html = RichText::clean((string) ($own['html'] ?? ''));
 
         // Prompt AX: the privacy page always says what a store account keeps and how to delete it, also under the agency's own text.
-        $html = $html !== '' ? $html.($key === 'privasi' ? $this->accountPrivacy() : '') : $this->builtIn($key);
+        $html = $html !== '' ? $html.($key === 'privasi' ? $this->accountPrivacy().$this->affiliatePrivacy() : '') : $this->builtIn($key);
 
         return ['title' => filled($own['title'] ?? null) ? (string) $own['title'] : self::PAGES[$key], 'html' => $html];
     }
@@ -147,6 +149,25 @@ final class StoreSettings
             .'<p>Cookie: toko hanya memasang cookie akun saat Anda masuk, untuk menjaga Anda tetap masuk di toko ini. Cookie itu dihapus saat Anda keluar.</p>';
     }
 
+    /** Prompt AY: while the affiliate programme is on, what it keeps (payout account), the 30-day link cookie, and leaving. */
+    private function affiliatePrivacy(): string
+    {
+        if (AffiliateProgram::live() === null) {
+            return '';
+        }
+
+        $brand = e($this->brand());
+        $days = ProgramSettings::attributionDays();
+
+        return '<h3>Program afiliasi</h3>'
+            .'<p>Bila Anda bergabung sebagai afiliasi, kami menyimpan nomor WhatsApp akun Anda, nama panggilan, kanal utama, dan rekening bank atau e-wallet '
+            ."untuk membayar komisi. Rekening disimpan terenkripsi dan hanya dilihat admin {$brand}. Peringkat hanya menampilkan nama panggilan dan jumlah paket. "
+            .'Afiliasi tidak pernah melihat nama, nomor, atau alamat pembeli.</p>'
+            ."<p>Cookie atribusi: saat Anda membuka tautan afiliasi, toko memasang cookie berisi kode acak selama {$days} hari agar pesanan Anda dihitung untuk "
+            .'afiliasi yang membagikan tautan terakhir. Halaman lain tidak memasang cookie ini.</p>'
+            .'<p>Afiliasi bisa berhenti kapan saja dari dasbor afiliasi; komisi yang sudah sah tetap dibayar. Syarat lengkap: <a href="/afiliasi/syarat">syarat program afiliasi</a>.</p>';
+    }
+
     private function builtIn(string $key): string
     {
         $brand = e($this->brand());
@@ -158,7 +179,7 @@ final class StoreSettings
             'pengembalian' => '<p>Barang yang rusak atau tidak sesuai bisa dikembalikan. Hubungi kami lewat WhatsApp paling lambat 2 hari setelah barang diterima, dengan video pembukaan paket.</p>',
             'privasi' => "<p>{$brand} hanya memakai nama, nomor WhatsApp, dan alamat Anda untuk memproses dan mengirim pesanan, serta menghubungi Anda tentang pesanan itu. Data tidak dijual atau dibagikan selain kepada kurir.</p>"
                 .'<p>Catatan pesanan (barang, alamat kirim, pembayaran, resi) disimpan penjual untuk memproses, mengirim, dan melayani pesanan itu, termasuk pengembalian.</p>'
-                .$this->accountPrivacy(),
+                .$this->accountPrivacy().$this->affiliatePrivacy(),
             default => '',
         };
     }
