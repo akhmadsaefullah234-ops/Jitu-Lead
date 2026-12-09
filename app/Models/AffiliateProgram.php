@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToTenant;
+use App\Store\Affiliates\OfferSettings;
 use App\Store\Affiliates\ProgramSettings;
 use App\Store\PageCache;
 use Illuminate\Database\Eloquent\Model;
@@ -29,12 +30,18 @@ class AffiliateProgram extends Model
 
     protected function casts(): array
     {
-        return ['enabled' => 'boolean', 'manual_approval' => 'boolean', 'settings' => 'array', 'configured_at' => 'datetime'];
+        return ['enabled' => 'boolean', 'manual_approval' => 'boolean', 'settings' => 'array', 'offer' => 'array', 'configured_at' => 'datetime'];
     }
 
     public function settings(): ProgramSettings
     {
         return new ProgramSettings($this);
+    }
+
+    /** Prompt BA: offering the programme to buyers whose parcel arrived (off by default). */
+    public function offer(): OfferSettings
+    {
+        return OfferSettings::of($this);
     }
 
     /** The programme of the current tenant (a new, unsaved one when the agency never opened the settings). */

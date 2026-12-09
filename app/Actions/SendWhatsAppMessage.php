@@ -11,6 +11,7 @@ use App\Models\WaChannel;
 use App\Models\WaConversation;
 use App\Models\WaMessage;
 use App\Models\WaTemplate;
+use App\Store\Affiliates\BuyerOffers;
 use App\Support\CurrentTenant;
 use App\WhatsApp\Providers;
 use App\WhatsApp\RouteDecision;
@@ -148,10 +149,11 @@ class SendWhatsAppMessage
             'payment' => 'Instruksi bayar transfer',
             'payment_link' => 'Tautan bayar QRIS/VA',
             'digital_access' => 'Tautan akses produk digital',
+            BuyerOffers::ORIGIN => 'Tawaran program afiliasi',
             PropertyStageAutomation::ORIGIN => 'Pesan terima kasih setelah survei',
             default => 'Chat WhatsApp',
         };
-        $automatic = in_array($this->origin, ['welcome', 'shipping', 'ai_quiet', 'payment', 'payment_link', 'digital_access', PropertyStageAutomation::ORIGIN], true);
+        $automatic = in_array($this->origin, ['welcome', 'shipping', 'ai_quiet', 'payment', 'payment_link', 'digital_access', BuyerOffers::ORIGIN, PropertyStageAutomation::ORIGIN], true);
 
         $conversation->lead->activities()->create([
             // An automatic welcome is not the owner answering, so it never counts as the lead being attended to.
@@ -198,8 +200,9 @@ class SendWhatsAppMessage
      */
     private function deliver(WaConversation $conversation, User $actor, RouteDecision $decision, callable $send, ?string $body, string $type = 'text', ?array $media = null): WaMessage
     {
+        // The affiliate offer (Prompt BA) goes on the chat's own gateway number or not at all: never a spare number.
         $candidates = $decision->isGateway()
-            ? ($decision->kind === RouteKind::FollowUpGateway ? $this->routes->gatewayFallbacks($decision->channel) : collect([$decision->channel]))
+            ? ($decision->kind === RouteKind::FollowUpGateway && $this->origin !== BuyerOffers::ORIGIN ? $this->routes->gatewayFallbacks($decision->channel) : collect([$decision->channel]))
             : collect([$decision->channel]);
 
         $lastFailure = null;
@@ -209,7 +212,7 @@ class SendWhatsAppMessage
 
             // A number that has never written to this client first introduces the agency; a form welcome is itself
             // the introduction, and a parcel status is about an order the buyer placed, so both go alone (two messages, the first maybe about another product, put buyers off).
-            $needsIntro = $decision->kind === RouteKind::FollowUpGateway && ! in_array($this->origin, ['welcome', 'shipping'], true)
+            $needsIntro = $decision->kind === RouteKind::FollowUpGateway && ! in_array($this->origin, ['welcome', 'shipping', BuyerOffers::ORIGIN], true)
                 && ! $conversation->messages()->where('channel_id', $channel->getKey())->exists();
 
             if ($needsIntro) {

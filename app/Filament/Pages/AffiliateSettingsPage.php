@@ -160,6 +160,7 @@ class AffiliateSettingsPage extends Page
     {
         return [
             Action::make('members')->label('Daftar afiliasi')->color('gray')->url(fn () => AffiliateResource::getUrl()),
+            Action::make('offer')->label('Tawaran ke pembeli')->color('gray')->url(fn () => AffiliateOfferPage::getUrl()),
             Action::make('save')->label('Simpan')->action('save'),
         ];
     }

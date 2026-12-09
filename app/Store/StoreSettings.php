@@ -165,7 +165,12 @@ final class StoreSettings
             .'Afiliasi tidak pernah melihat nama, nomor, atau alamat pembeli.</p>'
             ."<p>Cookie atribusi: saat Anda membuka tautan afiliasi, toko memasang cookie berisi kode acak selama {$days} hari agar pesanan Anda dihitung untuk "
             .'afiliasi yang membagikan tautan terakhir. Halaman lain tidak memasang cookie ini.</p>'
-            .'<p>Afiliasi bisa berhenti kapan saja dari dasbor afiliasi; komisi yang sudah sah tetap dibayar. Syarat lengkap: <a href="/afiliasi/syarat">syarat program afiliasi</a>.</p>';
+            .'<p>Afiliasi bisa berhenti kapan saja dari dasbor afiliasi; komisi yang sudah sah tetap dibayar. Syarat lengkap: <a href="/afiliasi/syarat">syarat program afiliasi</a>.</p>'
+            .(AffiliateProgram::live()?->offer()->enabled
+                ? '<p>Tawaran program afiliasi: beberapa hari setelah paket Anda diterima, kami dapat mengirim satu pesan WhatsApp berisi ajakan ikut program ini, '
+                    .'hanya sekali per nomor. Pesan itu tidak memuat alamat, isi pesanan, atau data pembeli lain. Balas STOP agar kami tidak mengirim lagi; '
+                    .'yang kami simpan hanya nomor dalam bentuk acak (hash), waktu, dan hasil pengiriman.</p>'
+                : '');
     }
 
     private function builtIn(string $key): string

@@ -24,6 +24,7 @@ use App\Models\WaConversation;
 use App\Models\WaMessage;
 use App\Push\Alerts;
 use App\Reviews\ReviewCandidates;
+use App\Store\Affiliates\BuyerOffers;
 use App\Store\CodConfirmation;
 use App\Store\Customers\CustomerLogin;
 use App\Support\CurrentTenant;
@@ -303,6 +304,13 @@ class HandleInboundWhatsApp
         }
 
         try {
+            // Tawaran afiliasi (Prompt BA): a buyer's STOP is recorded and never offered again.
+            app(BuyerOffers::class)->inbound($lead, $message);
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        try {
             // Pelacakan iklan > "Klien membalas pertama kali": a Contact event, once per lead, when switched on.
             app(PipelineConversions::class)->clientReplied($lead, $message);
         } catch (Throwable $e) {
@@ -323,6 +331,10 @@ class HandleInboundWhatsApp
 
     private function queueAiReply(WaChannel $channel, WaMessage $message): void
     {
+        if (BuyerOffers::silences($message)) {
+            return; // The buyer's STOP to the affiliate offer (Prompt BA) needs no answer.
+        }
+
         if (self::aiAnswers($channel, $message) && ! self::awaitsFile($message)) {
             // A voice note still being downloaded is answered once its file is in (FetchWhatsAppMedia).
             ReplyTiming::queue($this->current->get(), $channel, $message);

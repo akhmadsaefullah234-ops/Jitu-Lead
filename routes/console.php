@@ -30,6 +30,8 @@ Schedule::command('leads:reassign')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('stages:automate')->hourly()->withoutOverlapping();
 // Store affiliates (Prompt AY): commissions approved after delivery + holding days, void on cancel/failed delivery/return.
 Schedule::command('affiliates:settle')->hourlyAt(20)->withoutOverlapping();
+// Affiliate offer to buyers whose parcel arrived (Prompt BA): one message per run, Mon-Sat 08-20 agency time, off by default.
+Schedule::command('affiliates:offer-buyers')->everyFiveMinutes()->withoutOverlapping();
 // Kesehatan AI: property agencies with "Uji otomatis" are evaluated after a knowledge change and every night.
 Schedule::command('ai:health')->everyFifteenMinutes()->withoutOverlapping()->runInBackground();
 Schedule::command('plan:check')->dailyAt('01:00')->withoutOverlapping();
