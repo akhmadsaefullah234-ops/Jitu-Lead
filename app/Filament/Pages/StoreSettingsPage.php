@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Enums\Role;
 use App\Filament\Concerns\InSettingsAndTools;
 use App\Filament\Resources\Properties\PropertyResource;
+use App\Filament\Resources\StoreCustomers\StoreCustomerResource;
 use App\Filament\Resources\StoreOrders\StoreOrderResource;
 use App\Models\ProductVariant;
 use App\Models\Property;
@@ -184,6 +185,7 @@ class StoreSettingsPage extends Page
     {
         return [
             Action::make('orders')->label('Pesanan toko')->color('gray')->url(fn () => StoreOrderResource::getUrl()),
+            Action::make('customers')->label('Pelanggan toko')->color('gray')->url(fn () => StoreCustomerResource::getUrl()),
             Action::make('save')->label('Simpan')->action('save'),
         ];
     }

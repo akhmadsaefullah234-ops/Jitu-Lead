@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Public\RegionController;
+use App\Http\Controllers\Store\AccountController;
 use App\Http\Controllers\Store\CheckoutController;
 use App\Http\Controllers\Store\StorefrontController;
 use App\Store\StoreSettings;
@@ -31,3 +32,31 @@ Route::middleware(['store', 'throttle:store-cart'])->group(function () {
 });
 
 Route::post('checkout', [CheckoutController::class, 'place'])->middleware(['store', 'throttle:store-checkout'])->name('store.place');
+
+// Prompt AX: optional customer accounts (WhatsApp number + one-time code). Never cached, never needed to order. Only
+// these pages, the checkout and the order page read the account cookie; only signing in and out set it.
+Route::middleware(['store', 'throttle:store-pages'])->group(function () {
+    Route::get('masuk', [AccountController::class, 'login'])->name('store.login');
+    Route::get('masuk/kode/{token}', [AccountController::class, 'codeForm'])->where('token', '[A-Za-z0-9]{40}')->name('store.login.code');
+    Route::get('akun', [AccountController::class, 'account'])->name('store.account');
+    Route::get('akun/alamat', [AccountController::class, 'addresses'])->name('store.account.addresses');
+    Route::get('akun/alamat/baru', [AccountController::class, 'addressForm'])->name('store.account.address.new');
+    Route::get('akun/alamat/{address}', [AccountController::class, 'addressForm'])->whereNumber('address')->name('store.account.address');
+    Route::get('akun/pesanan', [AccountController::class, 'orders'])->name('store.account.orders');
+    Route::get('akun/hapus', [AccountController::class, 'deleteForm'])->name('store.account.delete');
+});
+
+Route::middleware(['store', 'throttle:store-login'])->group(function () {
+    Route::post('masuk', [AccountController::class, 'sendCode'])->name('store.login.send');
+    Route::post('masuk/kode/{token}', [AccountController::class, 'verify'])->where('token', '[A-Za-z0-9]{40}')->name('store.login.verify');
+});
+
+Route::middleware(['store', 'throttle:store-cart'])->group(function () {
+    Route::post('keluar', [AccountController::class, 'logout'])->name('store.logout');
+    Route::post('akun', [AccountController::class, 'update'])->name('store.account.update');
+    Route::post('akun/alamat', [AccountController::class, 'storeAddress'])->name('store.account.address.store');
+    Route::post('akun/alamat/{address}', [AccountController::class, 'updateAddress'])->whereNumber('address')->name('store.account.address.update');
+    Route::post('akun/alamat/{address}/utama', [AccountController::class, 'primary'])->whereNumber('address')->name('store.account.address.primary');
+    Route::post('akun/alamat/{address}/hapus', [AccountController::class, 'deleteAddress'])->whereNumber('address')->name('store.account.address.delete');
+    Route::post('akun/hapus', [AccountController::class, 'destroy'])->name('store.account.destroy');
+});

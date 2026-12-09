@@ -4,7 +4,7 @@ Prompt AA, 30-11-2026. Pilot: satu agensi retail di `quicker.id`. Multi-agensi s
 untuk semua agensi dan hanya pengelola yang menyalakan. Domain, DNS, nginx, dan SSL: [store-domain.md](store-domain.md).
 Panduan pengguna: tutorial "Toko online" (`resources/tutorials/toko-online.php`).
 
-Tidak termasuk tahap 1: pembayaran otomatis dan halaman cek pesanan (tahap 2), afiliasi (tahap 3), akun pembeli.
+Tidak termasuk tahap 1: pembayaran otomatis dan halaman cek pesanan (tahap 2), afiliasi (tahap 3). Akun pembeli (tidak wajib) ditambah di Prompt AX, lihat bagian akhir.
 Kode `?ref=` sudah disimpan di pesanan (`store_orders.ref`) tanpa diproses.
 
 ## Yang dipakai ulang
@@ -104,3 +104,37 @@ event Meta, dan gerbang host tidak berubah.
 - Keranjang dan checkout: langkah Alamat, Kurir, Pembayaran; galat di dekat isiannya; total di samping "Buat pesanan".
 - `PageCache::TEMPLATE` naik ke 2 agar HTML lama tidak terpakai sesudah deploy.
 - Tidak ada angka terjual, rating, penonton, atau hitung mundur buatan.
+
+## Akun pelanggan (Prompt AX, 9-12-2026)
+
+Permintaan pemilik: "ada pendaftaran pelanggan, jadi data tersimpan dengan rapih". **Daftar tidak wajib**: checkout tamu
+tidak berubah. Harga, ongkir, stok, `OrderGuard`, alur CRM, event Meta, dan landing page tidak diubah.
+
+- **Masuk = daftar**: nomor WhatsApp (dinormalkan `PhoneNumber`) + kode 6 angka, tanpa kata sandi
+  (`App\Store\Customers\CustomerLogin`). Kode berlaku 5 menit, maksimal 5 percobaan (dihitung atomik), disimpan hanya
+  sebagai HMAC; kode baru mengakhiri kode lama. Batas kirim per nomor (5/hari), per IP (10/hari), per toko (300/hari),
+  jeda 60 detik per nomor, plus `throttle:store-login` dan jebakan `SpamGuard` (jebakan terisi = ditolak). Jawaban sama
+  untuk nomor yang sudah atau belum punya akun.
+- **Pengiriman kode** langsung lewat nomor gateway WhatsApp agensi yang tersambung (`WhatsAppProvider::sendText`), bukan
+  lewat percakapan: tidak masuk Inbox, tidak dibaca/dibalas AI, tidak membuat lead, tidak memicu follow-up, tidak
+  dicatat di log. Gema pesan kode dari gateway (`from_me`) dibuang di `HandleInboundWhatsApp`. Tanpa gateway tersambung,
+  halaman masuk menulis bahwa masuk tidak tersedia dan belanja tanpa daftar tetap jalan.
+- **Sesi** `CustomerSession`: bukan sesi Laravel. Cookie `__Host-toko_akun` (acak 48 karakter; database hanya menyimpan
+  SHA-256 + host), HttpOnly, Secure, SameSite=Lax, tanpa Domain, 30 hari. Hanya halaman akun, checkout, dan halaman
+  pesanan yang membacanya; halaman publik tetap tanpa Set-Cookie dan tetap `public` (cache). Setiap POST akun ditolak
+  bila `Origin`/`Sec-Fetch-Site` bukan host itu sendiri (termasuk toko lain di domain dasar yang sama). Tidak memberi
+  akses ke CRM.
+- **Data** (migrasi `2026_12_21_000100_create_store_customers.php`, hanya menambah): `store_customers` (unik per agensi +
+  nomor, `phone_hash` = `OrderGuard::hash`, nama, email, `promo_opt_in` + `promo_opt_in_at`, tertaut ke lead yang sudah
+  ada tanpa membuat lead baru; lead dibuat `RegisterLead` saat memesan), `store_customer_addresses` (bagian alamat mentah
+  seperti checkout, dicek `AddressCheck`, satu utama, maks. 10), `store_login_codes`, `store_customer_sessions`.
+- **Halaman** (`AccountController`, `resources/views/store/account/*`): `/masuk`, `/masuk/kode/{token}`, `/akun`
+  (data + persetujuan promo), `/akun/alamat`, `/akun/pesanan` (pesanan toko dengan `phone_hash` nomor itu; status dan
+  resi dari CRM), `/keluar`, `/akun/hapus` (akun, alamat, sesi, kode terhapus; `store_orders` dan lead tetap).
+  Semua `no-store`, `noindex`.
+- **Checkout**: bila masuk, nama/WA/alamat utama terisi dan alamat lain bisa dipilih. Sesudah pesanan, halaman pesanan
+  menawarkan "Simpan data saya" (data menunggu di `sessionStorage` tab itu saja).
+- **CRM**: Pengaturan & Alat > Pelanggan toko (`StoreCustomerResource`, admin dan team leader): cari, saring pernah beli
+  / setuju promo / tanpa alamat, jumlah pesanan dan total belanja (pesanan batal tidak dihitung), ekspor CSV hanya admin.
+- **Kebijakan privasi**: bagian "Akun pelanggan" selalu tampil, juga di bawah teks privasi buatan agensi.
+- `PageCache::TEMPLATE` naik ke 3 (ikon akun di kepala halaman).

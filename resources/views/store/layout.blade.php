@@ -38,7 +38,8 @@
         .search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); width: 18px; height: 18px; }
         .search input { width: 100%; border: 0; border-radius: 10px; padding: 10px 12px 10px 36px; font: inherit; font-size: 15px; background: #fff; color: var(--ink); min-height: 42px; }
         .search input:focus { outline: 2px solid var(--a); outline-offset: 1px; }
-        .cart-link { grid-area: cart; position: relative; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; width: 42px; height: 42px; border-radius: 10px; background: rgba(255,255,255,.14); }
+        .acts { grid-area: cart; display: flex; gap: 8px; }
+        .cart-link { position: relative; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; width: 42px; height: 42px; border-radius: 10px; background: rgba(255,255,255,.14); }
         .count { position: absolute; top: -5px; right: -5px; background: var(--a); color: #fff; border: 2px solid var(--p); border-radius: 999px; font-size: 11px; font-weight: 700; min-width: 20px; height: 20px; line-height: 16px; text-align: center; padding: 0 4px; font-style: normal; }
         .count:empty { display: none; }
         nav.cats { background: #fff; border-bottom: 1px solid var(--line); overflow-x: auto; white-space: nowrap; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
@@ -151,10 +152,16 @@
                 <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
                 <input type="search" name="q" placeholder="Cari di {{ $brand->brand() }}" value="{{ $q ?? '' }}" maxlength="60" aria-label="Cari produk" enterkeyhint="search">
             </form>
-            <a class="cart-link" href="/keranjang" aria-label="Keranjang">
-                <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.2 10.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.1L20.5 8H6"/><circle cx="9.5" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/></svg>
-                <i class="count" data-cart-count></i>
-            </a>
+            <div class="acts">
+                {{-- Prompt AX: the same link for everyone (pages stay cacheable); /akun sends a visitor without an account to /masuk. --}}
+                <a class="cart-link" href="/akun" aria-label="Akun saya" title="Akun saya">
+                    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20.5c1.5-3.8 4.5-5.5 8-5.5s6.5 1.7 8 5.5"/></svg>
+                </a>
+                <a class="cart-link" href="/keranjang" aria-label="Keranjang">
+                    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.2 10.2a1.5 1.5 0 0 0 1.5 1.2h8.6a1.5 1.5 0 0 0 1.5-1.1L20.5 8H6"/><circle cx="9.5" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/></svg>
+                    <i class="count" data-cart-count></i>
+                </a>
+            </div>
         </div>
     </header>
     @yield('nav')
@@ -166,6 +173,7 @@
             <div class="links">
                 <a href="/produk">Semua produk</a>
                 <a href="/kategori">Kategori</a>
+                <a href="/akun">Akun saya</a>
                 @foreach ($pages as $slug => $label)<a href="/{{ $slug }}">{{ $label }}</a>@endforeach
             </div>
             @if ($chatUrl)<a class="btn wa" href="https://wa.me/{{ $wa }}" rel="noopener">Chat WhatsApp</a>@endif
