@@ -18,6 +18,9 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final class PageCache
 {
+    /** Raised when the store's templates change (Prompt AW), so no page rendered by older templates is served. */
+    public const TEMPLATE = 2;
+
     public static function bump(?int $tenantId): void
     {
         if ($tenantId !== null) {
@@ -34,7 +37,7 @@ final class PageCache
             return $render();
         }
 
-        $cacheKey = 'store-page.'.$store->getKey().'.v'.$store->cache_version.'.'.md5($key);
+        $cacheKey = 'store-page.'.$store->getKey().'.v'.$store->cache_version.'.t'.self::TEMPLATE.'.'.md5($key);
         $html = Cache::get($cacheKey);
 
         if (is_string($html)) {

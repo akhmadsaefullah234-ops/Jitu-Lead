@@ -4,6 +4,7 @@ namespace App\Store;
 
 use App\Models\ProductVariant;
 use App\Models\Property;
+use App\Shipping\ShippingPromos;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -86,7 +87,35 @@ final class Catalog
             'variants' => $variants,
             'stock' => $variants === [] ? $product->stock : null,
             'state' => $state,
+            'ship_badge' => self::shipBadge($product),
+            'ship_promos' => array_map(fn (array $rule) => $rule['label'] ?: ShippingPromos::describe($rule, (string) $product->name), ShippingPromos::rules($product->shipping_promos)),
         ];
+    }
+
+    /**
+     * The short shipping mark of a card (Prompt AW), only from the product's own promo rules (Produk > Iklan &
+     * promo): "Gratis ongkir" with its area and minimum when it has one, else "Promo ongkir". Null without a rule.
+     */
+    public static function shipBadge(Property $product): ?string
+    {
+        $rules = ShippingPromos::rules($product->shipping_promos);
+
+        if ($rules === []) {
+            return null;
+        }
+
+        $free = collect($rules)->filter(fn ($r) => $r['type'] === 'free' || ($r['type'] === 'cap' && $r['amount'] === 0))
+            ->sortBy(fn ($r) => [$r['area'] === 'all' ? 0 : 1, $r['min_quantity']])->first();
+
+        if ($free === null) {
+            return 'Promo ongkir';
+        }
+
+        $where = match ($free['area']) {
+            'all' => '', 'java_bali' => ' Jawa-Bali', 'outside_java_bali' => ' luar Jawa-Bali', default => ' wilayah tertentu',
+        };
+
+        return 'Gratis ongkir'.$where.($free['min_quantity'] > 1 ? ' min. '.$free['min_quantity'] : '');
     }
 
     private static function compare(mixed $compare, ?int $price): ?int
