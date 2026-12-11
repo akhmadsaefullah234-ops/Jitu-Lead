@@ -2,16 +2,13 @@
 
 namespace App\Filament\Pages;
 
-use App\Actions\MoveLeadToStage;
 use App\Enums\Interest;
 use App\Enums\Role;
-use App\Enums\StageRequirement;
+use App\Filament\Concerns\MovesLeadsBetweenStages;
 use App\Filament\Resources\Leads\LeadResource;
 use App\Filament\Resources\Leads\Schemas\LeadForm;
-use App\Filament\Resources\Shipments\ShipmentResource;
 use App\Models\CarrierAccount;
 use App\Models\Lead;
-use App\Models\LostReason;
 use App\Models\Property;
 use App\Models\Shipment;
 use App\Models\Stage;
@@ -24,20 +21,15 @@ use App\Support\LeadSearch;
 use App\Support\Period;
 use BackedEnum;
 use Filament\Actions\Action;
-use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Select;
-use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
-use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Gate;
-use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Url;
 
 /**
@@ -46,6 +38,8 @@ use Livewire\Attributes\Url;
  */
 class Pipeline extends Page
 {
+    use MovesLeadsBetweenStages;
+
     protected string $view = 'filament.pages.pipeline';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedViewColumns;
@@ -180,12 +174,6 @@ class Pipeline extends Page
         ];
     }
 
-    /** The stage shown as Dikemas and Dikirim, when the agency has it on (Pengaturan Pipeline). */
-    public function splitStageId(): ?int
-    {
-        return PackingState::splitEnabled(app(CurrentTenant::class)->get()) ? PackingState::stageId() : null;
-    }
-
     /** A shop that books parcels through a provider: the shipping filters are offered. */
     private function shipsParcels(): bool
     {
@@ -209,141 +197,6 @@ class Pipeline extends Page
                     Notification::make()->success()->title('Pengaturan Pipeline disimpan')->send();
                 }),
         ];
-    }
-
-    public function moveLead(int $leadId, int $stageId, ?string $part = null): void
-    {
-        $lead = $this->findLead($leadId);
-        $stage = Stage::query()->findOrFail($stageId);
-
-        if ($stage->is($lead->stage)) {
-            if ($part !== null && $stage->getKey() === $this->splitStageId()) {
-                $this->markPrinted($lead, $part === 'sent');
-            }
-
-            return;
-        }
-
-        if ($stage->requirement !== null) {
-            $this->mountAction('move', ['lead' => $leadId, 'stage' => $stageId]);
-
-            return;
-        }
-
-        $this->move($lead, $stage, []);
-    }
-
-    public function moveAction(): Action
-    {
-        return Action::make('move')
-            ->label('Pindah tahap')
-            ->modalHeading(fn (array $arguments) => 'Pindahkan '.($this->findLead($arguments['lead'])->name))
-            ->modalSubmitActionLabel('Pindahkan')
-            ->fillForm(fn (array $arguments) => [
-                'stage_id' => $arguments['stage'] ?? $this->findLead($arguments['lead'])->stage_id,
-                'survey_location' => $this->findLead($arguments['lead'])->property?->name,
-                'deal_value' => $this->findLead($arguments['lead'])->deal_value ?? $this->findLead($arguments['lead'])->budget_max,
-                'unit' => $this->findLead($arguments['lead'])->unit,
-            ])
-            ->schema([
-                Select::make('stage_id')
-                    ->label('Tahap')
-                    ->options(fn () => Stage::query()->orderBy('position')->pluck('name', 'id'))
-                    ->required()
-                    ->live(),
-                DateTimePicker::make('survey_at')
-                    ->label('Jadwal '.mb_strtolower(Industry::t('visit')))
-                    ->seconds(false)
-                    ->minDate(now())
-                    ->required()
-                    ->visible(fn (Get $get) => $this->requirementOf($get('stage_id')) === StageRequirement::Survey),
-                TextInput::make('survey_location')
-                    ->label('Lokasi '.mb_strtolower(Industry::t('visit')))
-                    ->required()
-                    ->maxLength(200)
-                    ->visible(fn (Get $get) => $this->requirementOf($get('stage_id')) === StageRequirement::Survey),
-                TextInput::make('unit')
-                    ->label(Industry::t('deal_item'))
-                    ->placeholder(Industry::t('deal_item_hint'))
-                    ->required()
-                    ->maxLength(120)
-                    ->visible(fn (Get $get) => $this->requirementOf($get('stage_id')) === StageRequirement::Booking),
-                TextInput::make('deal_value')
-                    ->label('Nilai transaksi')
-                    ->prefix('Rp')
-                    ->numeric()
-                    ->minValue(1)
-                    ->required()
-                    ->visible(fn (Get $get) => $this->requirementOf($get('stage_id')) === StageRequirement::Booking),
-                Select::make('lost_reason_id')
-                    ->label('Alasan gugur')
-                    ->options(fn () => LostReason::query()->orderBy('label')->pluck('label', 'id'))
-                    ->required()
-                    ->visible(fn (Get $get) => $this->requirementOf($get('stage_id')) === StageRequirement::LostReason),
-            ])
-            ->action(function (array $data, array $arguments) {
-                $this->move(
-                    $this->findLead($arguments['lead']),
-                    Stage::query()->findOrFail($data['stage_id']),
-                    $data,
-                );
-            });
-    }
-
-    private function move(Lead $lead, Stage $stage, array $details): void
-    {
-        try {
-            app(MoveLeadToStage::class)($lead, $stage, auth()->user(), $details);
-        } catch (ValidationException $e) {
-            Notification::make()->danger()->title('Lead belum bisa dipindah')->body(collect($e->errors())->flatten()->join(' '))->send();
-
-            return;
-        }
-
-        Notification::make()
-            ->success()
-            ->title("{$lead->name} dipindah ke {$stage->name}")
-            ->body($lead->next_action ? 'Aksi berikutnya diisi otomatis: '.$lead->next_action : null)
-            ->send();
-    }
-
-    /** Dikemas -> Dikirim marks the label printed (like "Tandai sudah dicetak"); back again unmarks it. */
-    private function markPrinted(Lead $lead, bool $printed): void
-    {
-        $state = PackingState::of($lead, Shipment::query()->where('lead_id', $lead->getKey())->where('state', '!=', Shipment::CANCELLED)->latest('id')->first());
-
-        if ($state->packed() === ! $printed) {
-            return;
-        }
-
-        if ($state->shipment === null || ! $state->shipment->printable()) {
-            Notification::make()->warning()->title($printed ? 'Belum bisa ditandai dicetak' : 'Tanda cetak tidak bisa dibatalkan')
-                ->body($printed ? 'Lead ini belum punya resi'.($state->reason ? ' ('.$state->reason.')' : '').'. Buat resi dulu.' : 'Resi ini tidak dicetak dari JITU LEAD.')->send();
-
-            return;
-        }
-
-        if (! $printed && $state->phase !== PackingState::PRINTED) {
-            Notification::make()->warning()->title('Paket sudah diambil kurir')->body('Status kurir: '.$state->courierStatus().'. Tanda cetak tidak dibatalkan.')->send();
-
-            return;
-        }
-
-        ShipmentResource::mark(collect([$state->shipment]), $printed);
-    }
-
-    private function findLead(int $id): Lead
-    {
-        $lead = LeadResource::getEloquentQuery()->with('stage')->findOrFail($id);
-
-        Gate::authorize('update', $lead);
-
-        return $lead;
-    }
-
-    private function requirementOf(mixed $stageId): ?StageRequirement
-    {
-        return filled($stageId) ? Stage::query()->find($stageId)?->requirement : null;
     }
 
     private function filteredLeads(): Builder
