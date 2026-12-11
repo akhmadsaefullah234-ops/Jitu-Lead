@@ -1,0 +1,64 @@
+/*
+ * JITU LEAD theme, page blocks (Prompt BB). Tokens (--jl-*) come from resources/views/filament/theme.blade.php.
+ * Phones first: cards slide sideways inside their own strip; the page itself never scrolls sideways.
+ */
+
+/* ---- Pengiriman: summary cards, short tabs, Kendala pengiriman, Perlu ditindak ------------------------------ */
+.jl-ship { display: grid; gap: var(--jl-space); min-width: 0; }
+.jl-ship-main { display: grid; gap: .75rem; min-width: 0; }
+@media (min-width: 1280px) { .jl-ship.has-tasks { grid-template-columns: minmax(0, 1fr) 18rem; align-items: start; } }
+
+.jl-cards { display: flex; gap: .625rem; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 2px 6px; -webkit-overflow-scrolling: touch; }
+@media (min-width: 1024px) { .jl-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.25rem, 1fr)); overflow: visible; } }
+.jl-card, .jl-kendala-card { flex: 0 0 auto; min-width: 8.75rem; scroll-snap-align: start; display: flex; flex-direction: column; align-items: flex-start; gap: .15rem;
+    padding: .6rem .8rem; background: var(--jl-card); border: 1px solid var(--jl-line); border-radius: var(--jl-radius); box-shadow: var(--jl-shadow);
+    text-align: left; cursor: pointer; transition: border-color .15s, box-shadow .15s; min-height: 4rem; }
+.jl-card:hover, .jl-kendala-card:hover { border-color: #d1d5db; }
+.jl-card:focus-visible, .jl-kendala-card:focus-visible, .jl-seg-btn:focus-visible, .jl-chip:focus-visible { outline: 2px solid var(--jl-red); outline-offset: 2px; }
+.jl-card-count { font-size: 1.375rem; line-height: 1.6rem; font-weight: 800; color: var(--jl-ink); font-variant-numeric: tabular-nums; }
+.jl-card-label { font-size: .8125rem; line-height: 1.1rem; color: #4b5563; font-weight: 500; }
+.jl-card.is-zero .jl-card-count { color: #9ca3af; }
+.jl-card.is-alert, .jl-kendala-card.is-alert { background: var(--jl-red-soft); border-color: var(--jl-red-line); }
+.jl-card.is-alert .jl-card-count, .jl-kendala-card.is-alert .jl-card-count { color: var(--jl-red-dark); }
+.jl-card.is-active, .jl-kendala-card.is-active { border-color: var(--jl-red); box-shadow: 0 0 0 1px var(--jl-red), var(--jl-shadow); }
+
+.jl-seg { display: inline-flex; gap: .25rem; padding: .25rem; background: #e9eaee; border-radius: var(--jl-radius-sm); width: max-content; max-width: 100%; overflow-x: auto; }
+.jl-seg-btn { padding: .45rem .9rem; min-height: 2.25rem; border-radius: .4rem; font-size: .875rem; font-weight: 600; color: #4b5563; white-space: nowrap; }
+.jl-seg-btn.is-active { background: #fff; color: var(--jl-ink); box-shadow: var(--jl-shadow); }
+.jl-seg-count { margin-inline-start: .3rem; font-weight: 700; color: var(--jl-muted); font-variant-numeric: tabular-nums; }
+.jl-seg-btn.is-active .jl-seg-count { color: var(--jl-red-dark); }
+
+.jl-kendala { display: flex; flex-wrap: wrap; gap: .625rem; align-items: center; }
+.jl-kendala-card { min-width: 10rem; }
+.jl-chip { display: inline-flex; align-items: center; gap: .3rem; min-height: 2.25rem; padding: .35rem .85rem; border-radius: 9999px; border: 1px solid var(--jl-line);
+    background: #fff; font-size: .8125rem; font-weight: 600; color: #374151; }
+.jl-chip.is-active { background: var(--jl-red-soft); border-color: var(--jl-red); color: var(--jl-red-dark); }
+
+.jl-tasks { background: var(--jl-card); border: 1px solid var(--jl-line); border-radius: var(--jl-radius); box-shadow: var(--jl-shadow); overflow: hidden; }
+.jl-tasks-head { display: flex; align-items: center; gap: .5rem; padding: .7rem .9rem; font-weight: 700; font-size: .9rem; border-bottom: 1px solid var(--jl-line); color: var(--jl-ink); }
+.jl-tasks-head svg { color: var(--jl-red); }
+.jl-tasks-empty { padding: .8rem .9rem; font-size: .85rem; color: var(--jl-muted); }
+.jl-tasks ul { display: grid; }
+.jl-tasks li + li { border-top: 1px solid #f3f4f6; }
+.jl-task { display: flex; align-items: center; gap: .5rem; padding: .65rem .9rem; min-height: 2.75rem; font-size: .875rem; color: #374151; }
+.jl-task:hover { background: #fafafa; }
+.jl-task-label { flex: 1; min-width: 0; }
+.jl-task-count { min-width: 1.75rem; padding: .05rem .5rem; border-radius: 9999px; text-align: center; font-weight: 700; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.jl-tone-danger .jl-task-count { background: var(--jl-red); color: #fff; }
+.jl-tone-warning .jl-task-count { background: #fef3c7; color: #92400e; }
+.jl-tone-info .jl-task-count { background: #e0f2fe; color: #075985; }
+.jl-task-go { color: #9ca3af; }
+@media (min-width: 640px) and (max-width: 1279px) { .jl-tasks ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } .jl-tasks li + li { border-top: 0; } }
+.jl-widget-tasks .jl-tasks ul { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+
+/* ---- Pengiriman table: blocks inside cells -------------------------------------------------------------- */
+.jl-block { display: flex; flex-direction: column; gap: .1rem; font-size: .8125rem; line-height: 1.2rem; color: #4b5563; }
+.jl-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .15rem; }
+.jl-muted { color: var(--jl-muted); }
+.jl-warn { color: var(--jl-red-dark); font-weight: 600; }
+.jl-link { color: var(--jl-red-dark); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.jl-pill { display: inline-flex; padding: .05rem .45rem; border-radius: .35rem; font-size: .75rem; font-weight: 600; background: #f3f4f6; color: #374151; }
+.jl-pill-cod { background: #fef3c7; color: #92400e; }
+.jl-clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 18rem; white-space: normal; }
+.fi-resource-kiriman .jl-awb { font-variant-numeric: tabular-nums; font-weight: 600; }
+.fi-resource-kiriman .fi-ta-cell { vertical-align: top; }

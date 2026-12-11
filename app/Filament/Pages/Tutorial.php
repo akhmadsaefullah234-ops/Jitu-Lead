@@ -28,6 +28,9 @@ class Tutorial extends Page
 
     protected static ?int $navigationSort = 90;
 
+    /** Sidebar group (App\Providers\Filament\AppPanelProvider::navigationGroups). */
+    protected static string|\UnitEnum|null $navigationGroup = 'Lainnya';
+
     /** The chapter being read; empty for the list of chapters. */
     #[Url(as: 'bab')]
     public string $chapter = '';

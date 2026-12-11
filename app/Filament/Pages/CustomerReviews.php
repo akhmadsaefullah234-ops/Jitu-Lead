@@ -60,6 +60,9 @@ class CustomerReviews extends Page implements HasTable
 
     protected static ?int $navigationSort = 9;
 
+    /** Sidebar group (App\Providers\Filament\AppPanelProvider::navigationGroups). */
+    protected static string|\UnitEnum|null $navigationGroup = 'Pemasaran';
+
     #[Url]
     public string $status = CustomerReview::CANDIDATE;
 

@@ -43,6 +43,9 @@ class PropertyResource extends Resource
 
     protected static ?int $navigationSort = 9;
 
+    /** Sidebar group (App\Providers\Filament\AppPanelProvider::navigationGroups). */
+    protected static string|\UnitEnum|null $navigationGroup = 'Pemasaran';
+
     public const STATUSES = ['available' => 'Tersedia', 'booked' => 'Dibooking', 'sold' => 'Terjual'];
 
     /** The same statuses in shop words */

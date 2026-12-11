@@ -185,6 +185,10 @@ class LeadsTable
                         'incomplete' => AutoShipments::scopeReady($query, false),
                         default => $query,
                     }),
+                // "Bukti transfer menunggu dicek" of Perlu ditindak (App\Shipping\Shipments\ShippingTasks).
+                Filter::make('bukti')
+                    ->label('Bukti transfer menunggu dicek')
+                    ->query(fn (Builder $query) => $query->whereNotNull('payment_proof_at')->whereNull('paid_at')),
                 TrashedFilter::make(),
             ])
             ->recordActions([

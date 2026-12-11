@@ -64,6 +64,9 @@ class LeadFormResource extends Resource
 
     protected static ?int $navigationSort = 8;
 
+    /** Sidebar group (App\Providers\Filament\AppPanelProvider::navigationGroups). */
+    protected static string|\UnitEnum|null $navigationGroup = 'Pemasaran';
+
     protected static ?string $recordTitleAttribute = 'name';
 
     private static function nameField(): TextInput

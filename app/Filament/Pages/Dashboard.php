@@ -5,6 +5,7 @@ namespace App\Filament\Pages;
 use App\Actions\DemoData;
 use App\Enums\Role;
 use App\Filament\Widgets\BannerSlider;
+use App\Filament\Widgets\Dashboard\ActionList;
 use App\Filament\Widgets\Dashboard\AdPerformance;
 use App\Filament\Widgets\Dashboard\AgentPerformance;
 use App\Filament\Widgets\Dashboard\AutomationActivity;
@@ -50,7 +51,7 @@ class Dashboard extends BaseDashboard
     public function getWidgets(): array
     {
         return [
-            GettingStarted::class,
+            GettingStarted::class, ActionList::class,
             PeriodStats::class, CurrentStatus::class, LeadFunnel::class, LeadsBySource::class,
             ProductPerformance::class, AdPerformance::class, AutomationActivity::class, AgentPerformance::class,
             OverdueTasks::class, RecentLeads::class,

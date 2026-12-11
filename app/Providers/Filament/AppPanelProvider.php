@@ -19,6 +19,7 @@ use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
 use Filament\Navigation\NavigationBuilder;
+use Filament\Navigation\NavigationGroup;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Colors\Color;
@@ -74,6 +75,13 @@ class AppPanelProvider extends PanelProvider
             ->darkMode(false)
             ->maxContentWidth('full')
             ->sidebarCollapsibleOnDesktop()
+            // Prompt BB: the sidebar in groups that fold (each page names its group); menu names never change.
+            ->navigationGroups([
+                NavigationGroup::make('Penjualan')->collapsible(),
+                NavigationGroup::make('Pemasaran')->collapsible(),
+                NavigationGroup::make('Lainnya')->collapsible(),
+                NavigationGroup::make('Pengaturan')->collapsible(),
+            ])
             // The bell: e.g. a WhatsApp number that dropped (App\WhatsApp\ChannelAlerts).
             ->databaseNotifications()
             ->databaseNotificationsPolling('60s')

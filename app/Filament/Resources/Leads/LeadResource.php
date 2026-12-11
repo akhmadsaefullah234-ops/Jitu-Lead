@@ -33,6 +33,9 @@ class LeadResource extends Resource
 
     protected static ?int $navigationSort = 2;
 
+    /** Sidebar group (App\Providers\Filament\AppPanelProvider::navigationGroups). */
+    protected static string|\UnitEnum|null $navigationGroup = 'Penjualan';
+
     protected static ?string $recordTitleAttribute = 'name';
 
     /** "Lead" stays lit on Impor lead, which is opened from a button on the list. */

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Shipments;
 
+use App\Automation\StageAutomation;
 use App\Filament\Pages\Inbox;
 use App\Filament\Resources\Leads\LeadResource;
 use App\Filament\Resources\Shipments\Pages\ListShipments;
@@ -19,15 +20,15 @@ use App\Shipping\Shipments\LabelStore;
 use App\Shipping\Shipments\LinkPayment;
 use App\Shipping\Shipments\ProviderLocations;
 use App\Shipping\Shipments\Shipments;
+use App\Shipping\Shipments\ShippingTasks;
 use App\Store\Stock;
 use App\Support\CurrentTenant;
 use App\Support\LeadSearch;
 use BackedEnum;
-use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkAction;
 use Filament\Actions\BulkActionGroup;
-use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\Toggle;
@@ -36,7 +37,6 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Components\View;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
@@ -67,6 +67,9 @@ class ShipmentResource extends Resource
 
     protected static ?int $navigationSort = 4;
 
+    /** Sidebar group (App\Providers\Filament\AppPanelProvider::navigationGroups). */
+    protected static string|\UnitEnum|null $navigationGroup = 'Penjualan';
+
     public static function canAccess(): bool
     {
         return ShipmentActions::available();
@@ -77,8 +80,18 @@ class ShipmentResource extends Resource
         return parent::getEloquentQuery()->whereIn('lead_id', LeadResource::getEloquentQuery()->select('leads.id'));
     }
 
+    /**
+     * Red: parcels with a problem nobody has handled yet (failed pickups, failed deliveries without a CS note);
+     * otherwise amber: labels not printed yet.
+     */
     public static function getNavigationBadge(): ?string
     {
+        $problems = ShippingTasks::problems();
+
+        if ($problems > 0) {
+            return (string) $problems;
+        }
+
         $unprinted = static::getEloquentQuery()->tab('unprinted')->count();
 
         return $unprinted > 0 ? (string) $unprinted : null;
@@ -86,12 +99,12 @@ class ShipmentResource extends Resource
 
     public static function getNavigationBadgeTooltip(): ?string
     {
-        return 'Resi belum dicetak';
+        return ShippingTasks::problems() > 0 ? 'Gagal dijemput atau gagal antar yang belum ditindaklanjuti' : 'Resi belum dicetak';
     }
 
     public static function getNavigationBadgeColor(): ?string
     {
-        return 'warning';
+        return ShippingTasks::problems() > 0 ? 'danger' : 'warning';
     }
 
     /**
@@ -165,14 +178,31 @@ class ShipmentResource extends Resource
         return $table
             // A buyer's "0812 3456 7890" is one phone number, not three words.
             ->splitSearchTerms(false)
-            ->modifyQueryUsing(fn (Builder $query, $livewire) => $query->with(['lead:id,name,phone,variant,quantity,order_items,property_id,owner_id,shipping_address,shipping_address_parts,deal_value,shipping_cost', 'lead.property:id,name', 'printer:id,name'])
+            ->searchPlaceholder('Cari resi, nomor order, nomor HP, nama pembeli')
+            ->modifyQueryUsing(fn (Builder $query, $livewire) => $query->with(['lead:id,name,phone,variant,quantity,order_items,property_id,owner_id,shipping_address,shipping_address_parts,deal_value,shipping_cost,provider_location_state', 'lead.property:id,name', 'lead.owner:id,name', 'printer:id,name'])
                 ->when(self::onDeliveryFailedTab($livewire ?? null), fn (Builder $q) => $q->with('parcelFollowUp')))
             ->columns([
-                TextColumn::make('created_at')->label('Tanggal resi')->dateTime('d M H:i')->timezone($tz())->sortable(),
-                TextColumn::make('lead.name')->label('Pembeli')
-                    ->searchable(query: fn (Builder $query, string $search) => $query->whereHas('lead', fn (Builder $q) => LeadSearch::apply($q, $search, ['name' => 'leads.name', 'email' => null, 'phone' => 'leads.phone'])))->weight('bold')
+                // Prompt BB: each row in blocks (Order, Status, Penerima, Paket, Kurir, Aksi); on phones every row is a card.
+                // One search box: resi, order number (ours or the provider's), the buyer's phone or name.
+                TextColumn::make('order')->label('Order')->weight('bold')
+                    ->state(fn (Shipment $r) => $r->provider_order_no ?: ($r->client_order_no ?: '#'.$r->getKey()))
+                    ->searchable(query: fn (Builder $query, string $search) => self::search($query, $search))
+                    ->sortable(['created_at'])
+                    ->description(fn (Shipment $r) => self::orderBlock($r, $tz()), 'below'),
+                TextColumn::make('status')->label('Status')->badge()
+                    ->state(fn (Shipment $r) => self::status($r))
+                    ->tooltip(fn (Shipment $r) => $r->pickedUp() ? ShipmentActions::PICKED_UP_HINT.' untuk membatalkan.' : null)
+                    ->color(fn (Shipment $r) => match (true) {
+                        $r->waitingBalance() => 'warning',
+                        $r->state === Shipment::FAILED, in_array($r->status, ShipmentStatus::ACTION, true) => 'danger',
+                        $r->status === ShipmentStatus::DELIVERED => 'success',
+                        $r->state === Shipment::CANCELLED => 'gray',
+                        default => 'info',
+                    })
+                    ->description(fn (Shipment $r) => self::statusBlock($r, $tz())),
+                TextColumn::make('lead.name')->label('Penerima')->weight('bold')->wrap()
                     ->url(fn (Shipment $r) => $r->lead ? Inbox::getUrl(['lead' => $r->lead_id]) : null)
-                    ->description(fn (Shipment $r) => $r->lead ? new HtmlString('<a href="'.e(LeadResource::getUrl('edit', ['record' => $r->lead_id])).'" style="text-decoration:underline">Buka lead</a>') : null),
+                    ->description(fn (Shipment $r) => self::recipientBlock($r)),
                 // Only on "Gagal dijemput": since when (and how many days), and the courier's reason.
                 TextColumn::make('pickup_failed_at')->label('Gagal dijemput sejak')->placeholder('-')
                     ->visible(fn ($livewire) => self::onPickupFailedTab($livewire))
@@ -207,52 +237,24 @@ class ShipmentResource extends Resource
                     ->visible(fn ($livewire) => self::onDeliveryFailedTab($livewire))
                     ->state(fn (Shipment $r) => DeliveryFailures::lastNote($r))
                     ->description(fn (Shipment $r) => $r->cs_noted_at?->timezone($tz())->translatedFormat('d M H:i')),
-                TextColumn::make('items')->label('Produk')->state(fn (Shipment $r) => self::items($r))->wrap(),
-                MobileDetails::secondary(TextColumn::make('courier'))->label('Kurir')->toggleable(),
-                TextColumn::make('awb')->label('Nomor resi')->searchable(['awb', 'provider_order_no'])->copyable()->copyMessage('Nomor resi disalin')->placeholder('-')
-                    ->description(fn (Shipment $r) => filled($r->provider_order_no) ? 'No. order Everpro: '.$r->provider_order_no : null),
-                TextColumn::make('is_cod')->label('Bayar')->state(fn (Shipment $r) => $r->is_cod ? 'COD '.$rp($r->cod_amount) : 'Transfer')
-                    ->badge()->color(fn (Shipment $r) => $r->is_cod ? 'warning' : 'gray')
-                    ->description(fn (Shipment $r, $livewire) => ! $r->is_cod && $r->lead && self::onDeliveryFailedTab($livewire) && ($t = LinkPayment::leadTotal($r->lead)) ? 'Total '.$rp($t) : null),
-                MobileDetails::secondary(TextColumn::make('fees'))->label('Biaya')->toggleable()
-                    ->state(fn (Shipment $r) => self::fees($r))->placeholder('-')->listWithLineBreaks(),
-                TextColumn::make('status')->label('Status')->badge()
-                    ->state(fn (Shipment $r) => self::status($r))
-                    ->tooltip(fn (Shipment $r) => $r->pickedUp() ? ShipmentActions::PICKED_UP_HINT.' untuk membatalkan.' : null)
-                    ->color(fn (Shipment $r) => match (true) {
-                        $r->waitingBalance() => 'warning',
-                        $r->state === Shipment::FAILED, in_array($r->status, ShipmentStatus::ACTION, true) => 'danger',
-                        $r->status === ShipmentStatus::DELIVERED => 'success',
-                        $r->state === Shipment::CANCELLED => 'gray',
-                        default => 'info',
-                    })
-                    ->description(fn (Shipment $r) => $r->waitingBalance() ? $r->error : (($t = self::statusTime($r)) ? $t->timezone($tz())->format('d M H:i') : null)),
-                MobileDetails::secondary(TextColumn::make('location'))->label('Lokasi '.config('carriers.labels.everpro'))->toggleable()
-                    ->visible(fn ($livewire) => ! self::onDeliveryFailedTab($livewire))->badge()
-                    ->state(fn (Shipment $r) => ProviderLocations::LABELS[$r->lead?->provider_location_state] ?? null)->placeholder('-')
-                    ->color(fn (?string $state) => $state === ProviderLocations::LABELS[ProviderLocations::EXACT] ? 'success' : 'warning')
-                    ->tooltip(fn (Shipment $r) => $r->lead?->provider_location_note ?: $r->lead?->provider_location_label),
-                MobileDetails::secondary(TextColumn::make('tracked_at'))->label('Terakhir diperbarui')->toggleable()
-                    ->state(fn (Shipment $r) => $r->state === Shipment::SHIPPED && filled($r->awb) ? $r->lastUpdatedAt()?->timezone($tz())->format('d M H:i') : null)->placeholder('-')
-                    ->color(fn (Shipment $r) => $r->trackingStale() ? 'danger' : null)->weight(fn (Shipment $r) => $r->trackingStale() ? 'bold' : null)
-                    ->description(fn (Shipment $r) => $r->trackingStale() ? '⚠ Lebih dari '.Shipment::STALE_TRACKING_HOURS.' jam tanpa pembaruan' : null),
-                MobileDetails::secondary(TextColumn::make('pickup'))->label('Jadwal jemput')->toggleable()
-                    ->visible(fn ($livewire) => ! self::onDeliveryFailedTab($livewire))
-                    ->state(fn (Shipment $r) => ($at = data_get($r->request, 'pickup_time')) ? Carbon::parse($at)->timezone($tz())->format('d M H:i')
-                        : (data_get($r->request, 'shipment_type') === 'DROP' ? 'Antar ke agen' : null))->placeholder('-'),
+                TextColumn::make('items')->label('Paket')->state(fn (Shipment $r) => self::items($r))->wrap()
+                    ->description(fn (Shipment $r) => self::parcelBlock($r)),
+                TextColumn::make('awb')->label('Kurir')->copyable()->copyMessage('Nomor resi disalin')->placeholder('Belum ada resi')
+                    ->extraAttributes(['class' => 'jl-awb'])
+                    ->description(fn (Shipment $r) => $r->courier ?: '-', 'above')
+                    ->description(fn (Shipment $r) => self::courierBlock($r, $tz())),
                 MobileDetails::secondary(TextColumn::make('printed_at'))->label('Dicetak')->dateTime('d M H:i')->timezone($tz())->placeholder('Belum')->sortable()
+                    ->toggleable(isToggledHiddenByDefault: true)
                     ->description(fn (Shipment $r) => $r->printed_at ? trim(($r->printer?->name ?? '').($r->print_count > 1 ? ' · '.$r->print_count.'x' : '')) ?: null : null),
                 MobileDetails::toggle(),
             ])
             ->filters([
-                Filter::make('tanggal')->schema([
-                    DatePicker::make('dari')->label('Resi dari'),
-                    DatePicker::make('sampai')->label('Sampai'),
-                ])->columns(2)->query(fn (Builder $q, array $data) => $q
-                    ->when($data['dari'] ?? null, fn ($q, $d) => $q->where('created_at', '>=', CarbonImmutable::parse($d, $tz())->startOfDay()->utc()))
-                    ->when($data['sampai'] ?? null, fn ($q, $d) => $q->where('created_at', '<', CarbonImmutable::parse($d, $tz())->addDay()->startOfDay()->utc()))),
+                // The dates are the period picker above the cards (ListShipments), for the cards and the table alike.
                 SelectFilter::make('courier')->label('Kurir')
                     ->options(fn () => Shipment::query()->whereNotNull('courier')->distinct()->orderBy('courier')->pluck('courier', 'courier')->all()),
+                SelectFilter::make('status')->label('Status kurir')->options(ShipmentStatus::LABELS)->multiple(),
+                TernaryFilter::make('printed')->label('Label')->trueLabel('Sudah dicetak')->falseLabel('Belum dicetak')
+                    ->queries(true: fn (Builder $q) => $q->whereNotNull('printed_at'), false: fn (Builder $q) => $q->whereNull('printed_at')),
                 TernaryFilter::make('is_cod')->label('Cara bayar')->trueLabel('COD')->falseLabel('Transfer'),
                 SelectFilter::make('produk')->label('Produk')
                     ->options(fn () => Property::query()->orderBy('name')->pluck('name', 'id')->all())->searchable()
@@ -277,49 +279,51 @@ class ShipmentResource extends Resource
                         DeliveryFailures::record($record, $data, auth()->user());
                         Notification::make()->title('Tindak lanjut dicatat')->success()->send();
                     }),
-                Action::make('copyCourier')->label('Salin data untuk kurir')->icon(Heroicon::OutlinedClipboardDocumentList)->color('gray')
-                    ->visible(fn (Shipment $r) => DeliveryFailures::inTab($r))
-                    ->modalHeading('Data paket untuk kurir')->modalSubmitAction(false)->modalCancelActionLabel('Tutup')
-                    ->modalDescription('Resi, penerima, nomor HP, alamat, alasan kurir dan tindak lanjut, siap ditempel ke kurir atau penyedia.')
-                    ->schema(fn (Shipment $record) => [self::courierView(collect([$record]))]),
-                LocationActions::choose(fn ($record) => $record?->lead)->label('Pilih lokasi')
-                    ->visible(fn (Shipment $record) => ShipmentActions::available() && in_array($record->state, [Shipment::FAILED, Shipment::PENDING], true)
-                        && in_array($record->lead?->provider_location_state, [ProviderLocations::MULTIPLE, ProviderLocations::NONE], true)),
-                Action::make('print')->label(fn (Shipment $r) => $r->printed_at ? 'Cetak ulang' : 'Cetak')->icon(Heroicon::OutlinedPrinter)->color('gray')
+                Action::make('print')->label(fn (Shipment $r) => $r->printed_at ? 'Cetak ulang' : 'Cetak label')->icon(Heroicon::OutlinedPrinter)->color('gray')
                     ->visible(fn (Shipment $r) => $r->printable())
                     ->action(fn (Shipment $record, $livewire) => self::printNow(collect([$record]), $livewire, false)),
-                Action::make('retry')->label('Coba lagi')->icon(Heroicon::OutlinedArrowPath)->color('warning')
-                    ->visible(fn (Shipment $r) => $r->retryable())
-                    ->requiresConfirmation()->modalHeading(fn (Shipment $r) => $r->waitingBalance() ? 'Coba lagi setelah isi saldo?' : 'Coba lagi kiriman yang gagal?')
-                    ->modalDescription(fn (Shipment $r) => ShipmentActions::retryDescription($r))->modalSubmitActionLabel('Coba lagi')
-                    ->schema(fn (Shipment $r) => data_get($r->request, 'order_candidates') ? [
-                        Select::make('order')->label('Order Everpro yang benar')->options((array) data_get($r->request, 'order_candidates'))->required()
-                            ->helperText('Beberapa order cocok sama baiknya; pilih yang untuk kiriman ini.'),
-                    ] : [])
-                    ->action(fn (Shipment $record, array $data) => ShipmentActions::retryShipment($record, $data['order'] ?? null)),
-                Action::make('retryLabel')->label('Ambil ulang label')->icon(Heroicon::OutlinedArrowPath)->color('warning')
-                    ->visible(fn (Shipment $r) => $r->printable() && $r->label_path === null && $r->label_failed_at !== null)
-                    ->action(fn (Shipment $record) => app(LabelStore::class)->save($record)
-                        ? Notification::make()->title('Label tersimpan')->body('Kiriman pindah ke "Belum dicetak".')->success()->send()
-                        : Notification::make()->title('Label masih belum tersedia')->body('Coba lagi beberapa saat lagi, atau cetak dari dashboard penyedia.')->warning()->send()),
-                Action::make('markPrinted')->label('Tandai sudah dicetak')->icon(Heroicon::OutlinedCheck)->color('gray')
-                    ->visible(fn (Shipment $r) => $r->printable() && $r->printed_at === null)
-                    ->action(fn (Shipment $record) => self::mark(collect([$record]), true)),
-                Action::make('markUnprinted')->label('Tandai belum dicetak')->icon(Heroicon::OutlinedArrowUturnLeft)->color('gray')
-                    ->visible(fn (Shipment $r) => $r->printable() && $r->printed_at !== null)
-                    ->action(fn (Shipment $record) => self::mark(collect([$record]), false)),
-                // Toko online stock (Prompt AA): a returned parcel's goods count again only once CS has them back.
-                Action::make('returnReceived')->label('Barang retur diterima')->icon(Heroicon::OutlinedArchiveBoxArrowDown)->color('gray')
-                    ->visible(fn (Shipment $r) => in_array($r->status, [ShipmentStatus::RETURNING, ShipmentStatus::RETURNED], true) && $r->lead !== null
-                        && StockReservation::query()->where('lead_id', $r->lead_id)->whereIn('status', [StockReservation::AWAITING_RETURN, StockReservation::SHIPPED, StockReservation::HELD])->exists())
-                    ->requiresConfirmation()->modalDescription('Tandai bila paket retur sudah diterima kembali dan barangnya layak jual. Stok barang di paket ini dikembalikan.')
-                    ->action(fn (Shipment $record) => app(Stock::class)->returnReceived($record->lead, auth()->user()) > 0
-                        ? Notification::make()->title('Stok dikembalikan')->success()->send()
-                        : Notification::make()->title('Tidak ada stok yang perlu dikembalikan')->warning()->send()),
-                // The row's own parcel (not the lead's newest): rules in Shipment::cancellable() / deletable().
-                ShipmentActions::correctPayment(),
-                ShipmentActions::cancelShipment(fn (Action $action) => $action->getRecord(), 'cancel')->label('Batalkan'),
-                ShipmentActions::deleteShipment('delete'),
+                ActionGroup::make([
+                    Action::make('copyCourier')->label('Salin data untuk kurir')->icon(Heroicon::OutlinedClipboardDocumentList)->color('gray')
+                        ->visible(fn (Shipment $r) => DeliveryFailures::inTab($r))
+                        ->modalHeading('Data paket untuk kurir')->modalSubmitAction(false)->modalCancelActionLabel('Tutup')
+                        ->modalDescription('Resi, penerima, nomor HP, alamat, alasan kurir dan tindak lanjut, siap ditempel ke kurir atau penyedia.')
+                        ->schema(fn (Shipment $record) => [self::courierView(collect([$record]))]),
+                    LocationActions::choose(fn ($record) => $record?->lead)->label('Pilih lokasi')
+                        ->visible(fn (Shipment $record) => ShipmentActions::available() && in_array($record->state, [Shipment::FAILED, Shipment::PENDING], true)
+                            && in_array($record->lead?->provider_location_state, [ProviderLocations::MULTIPLE, ProviderLocations::NONE], true)),
+                    Action::make('retry')->label('Coba lagi')->icon(Heroicon::OutlinedArrowPath)->color('warning')
+                        ->visible(fn (Shipment $r) => $r->retryable())
+                        ->requiresConfirmation()->modalHeading(fn (Shipment $r) => $r->waitingBalance() ? 'Coba lagi setelah isi saldo?' : 'Coba lagi kiriman yang gagal?')
+                        ->modalDescription(fn (Shipment $r) => ShipmentActions::retryDescription($r))->modalSubmitActionLabel('Coba lagi')
+                        ->schema(fn (Shipment $r) => data_get($r->request, 'order_candidates') ? [
+                            Select::make('order')->label('Order Everpro yang benar')->options((array) data_get($r->request, 'order_candidates'))->required()
+                                ->helperText('Beberapa order cocok sama baiknya; pilih yang untuk kiriman ini.'),
+                        ] : [])
+                        ->action(fn (Shipment $record, array $data) => ShipmentActions::retryShipment($record, $data['order'] ?? null)),
+                    Action::make('retryLabel')->label('Ambil ulang label')->icon(Heroicon::OutlinedArrowPath)->color('warning')
+                        ->visible(fn (Shipment $r) => $r->printable() && $r->label_path === null && $r->label_failed_at !== null)
+                        ->action(fn (Shipment $record) => app(LabelStore::class)->save($record)
+                            ? Notification::make()->title('Label tersimpan')->body('Kiriman pindah ke "Belum dicetak".')->success()->send()
+                            : Notification::make()->title('Label masih belum tersedia')->body('Coba lagi beberapa saat lagi, atau cetak dari dashboard penyedia.')->warning()->send()),
+                    Action::make('markPrinted')->label('Tandai sudah dicetak')->icon(Heroicon::OutlinedCheck)->color('gray')
+                        ->visible(fn (Shipment $r) => $r->printable() && $r->printed_at === null)
+                        ->action(fn (Shipment $record) => self::mark(collect([$record]), true)),
+                    Action::make('markUnprinted')->label('Tandai belum dicetak')->icon(Heroicon::OutlinedArrowUturnLeft)->color('gray')
+                        ->visible(fn (Shipment $r) => $r->printable() && $r->printed_at !== null)
+                        ->action(fn (Shipment $record) => self::mark(collect([$record]), false)),
+                    // Toko online stock (Prompt AA): a returned parcel's goods count again only once CS has them back.
+                    Action::make('returnReceived')->label('Barang retur diterima')->icon(Heroicon::OutlinedArchiveBoxArrowDown)->color('gray')
+                        ->visible(fn (Shipment $r) => in_array($r->status, [ShipmentStatus::RETURNING, ShipmentStatus::RETURNED], true) && $r->lead !== null
+                            && StockReservation::query()->where('lead_id', $r->lead_id)->whereIn('status', [StockReservation::AWAITING_RETURN, StockReservation::SHIPPED, StockReservation::HELD])->exists())
+                        ->requiresConfirmation()->modalDescription('Tandai bila paket retur sudah diterima kembali dan barangnya layak jual. Stok barang di paket ini dikembalikan.')
+                        ->action(fn (Shipment $record) => app(Stock::class)->returnReceived($record->lead, auth()->user()) > 0
+                            ? Notification::make()->title('Stok dikembalikan')->success()->send()
+                            : Notification::make()->title('Tidak ada stok yang perlu dikembalikan')->warning()->send()),
+                    // The row's own parcel (not the lead's newest): rules in Shipment::cancellable() / deletable().
+                    ShipmentActions::correctPayment(),
+                    ShipmentActions::cancelShipment(fn (Action $action) => $action->getRecord(), 'cancel')->label('Batalkan'),
+                    ShipmentActions::deleteShipment('delete'),
+                ])->label('Aksi lain')->icon(Heroicon::EllipsisVertical)->color('gray')->tooltip('Aksi lain'),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
@@ -349,6 +353,109 @@ class ShipmentResource extends Resource
                 default => 'Tidak ada kiriman di sini',
             })
             ->paginated([25, 50, 100]);
+    }
+
+    /** One box for resi, order numbers (ours and the provider's) and the buyer's name or phone. */
+    public static function search(Builder $query, string $search): Builder
+    {
+        $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower(trim($search))).'%';
+
+        return $query->where(fn (Builder $q) => $q->whereRaw("lower(coalesce(awb, '')) like ? escape '!'", [$like])
+            ->orWhereRaw("lower(coalesce(provider_order_no, '')) like ? escape '!'", [$like])
+            ->orWhereRaw("lower(coalesce(client_order_no, '')) like ? escape '!'", [$like])
+            ->orWhereHas('lead', fn (Builder $l) => LeadSearch::apply($l, $search, ['name' => 'leads.name', 'email' => null, 'phone' => 'leads.phone'])));
+    }
+
+    /** Under the order number: date, who made it, COD or transfer, and "Lacak". */
+    public static function orderBlock(Shipment $r, string $tz): HtmlString
+    {
+        $rp = fn (?int $v) => 'Rp'.number_format((int) $v, 0, ',', '.');
+        $by = $r->automatic ? 'Otomatis' : ($r->manual() ? 'Resi dihubungkan' : ($r->lead?->owner?->name ?? null));
+        $pay = $r->is_cod
+            ? '<span class="jl-pill jl-pill-cod">COD '.e($rp($r->cod_amount)).'</span>'
+            : '<span class="jl-pill">Transfer'.($r->lead && ($t = LinkPayment::leadTotal($r->lead)) ? ' · Total '.e($rp($t)) : '').'</span>';
+        $track = filled($r->awb) ? '<a class="jl-link" href="'.e(StageAutomation::trackingUrl($r->courier, (string) $r->awb)).'" target="_blank" rel="noopener">Lacak</a>' : '';
+
+        return new HtmlString('<span class="jl-block">'
+            .'<span>'.e($r->created_at?->timezone($tz)->translatedFormat('d M Y H:i') ?? '-').'</span>'
+            .($by ? '<span class="jl-muted">oleh '.e($by).'</span>' : '')
+            .'<span class="jl-row">'.$pay.$track.'</span></span>');
+    }
+
+    /** Under the status badge: when it last changed, the pickup plan, and what needs a look (stale tracking, place). */
+    public static function statusBlock(Shipment $r, string $tz): ?HtmlString
+    {
+        $lines = [];
+
+        if ($r->waitingBalance()) {
+            $lines[] = e((string) $r->error);
+        } elseif ($t = self::statusTime($r)) {
+            $lines[] = e($t->timezone($tz)->translatedFormat('d M H:i'));
+        }
+
+        if ($r->state !== Shipment::CANCELLED && $r->final_at === null && ! in_array($r->status, Shipment::DELIVERY_PROBLEM, true)) {
+            if ($at = data_get($r->request, 'pickup_time')) {
+                $lines[] = 'Jemput '.e(Carbon::parse($at)->timezone($tz)->translatedFormat('d M H:i'));
+            } elseif (data_get($r->request, 'shipment_type') === 'DROP') {
+                $lines[] = 'Antar ke agen';
+            }
+        }
+
+        if ($r->trackingStale()) {
+            $lines[] = '<span class="jl-warn">⚠ Lebih dari '.Shipment::STALE_TRACKING_HOURS.' jam tanpa pembaruan</span>';
+        }
+
+        $place = $r->lead?->provider_location_state;
+
+        if ($place !== null && $place !== ProviderLocations::EXACT && isset(ProviderLocations::LABELS[$place]) && in_array($r->state, [Shipment::FAILED, Shipment::PENDING], true)) {
+            $lines[] = '<span class="jl-warn">Lokasi '.e(config('carriers.labels.everpro')).': '.e(ProviderLocations::LABELS[$place]).'</span>';
+        }
+
+        return $lines === [] ? null : new HtmlString('<span class="jl-block">'.implode('', array_map(fn ($l) => '<span>'.$l.'</span>', $lines)).'</span>');
+    }
+
+    /** Under the buyer's name: phone, the address on two lines, and "Buka lead". */
+    public static function recipientBlock(Shipment $r): ?HtmlString
+    {
+        if ($r->lead === null) {
+            return null;
+        }
+
+        $address = trim((string) $r->lead->shipping_address);
+
+        return new HtmlString('<span class="jl-block">'
+            .(filled($r->lead->phone) ? '<span>'.e($r->lead->phone).'</span>' : '')
+            .($address !== '' ? '<span class="jl-clamp2" title="'.e($address).'">'.e($address).'</span>' : '')
+            .'<a class="jl-link" href="'.e(LeadResource::getUrl('edit', ['record' => $r->lead_id])).'">Buka lead</a></span>');
+    }
+
+    /** Under the products: weight, the order's value and the provider's fees. */
+    public static function parcelBlock(Shipment $r): ?HtmlString
+    {
+        $rp = fn (?int $v) => 'Rp'.number_format((int) $v, 0, ',', '.');
+        $lines = array_filter([
+            $r->weight_grams ? number_format($r->weight_grams / 1000, $r->weight_grams % 1000 === 0 ? 0 : 1, ',', '.').' kg' : null,
+            $r->lead && ($t = LinkPayment::leadTotal($r->lead)) ? 'Harga '.$rp($t) : null,
+            implode(' · ', self::fees($r)) ?: null,
+        ]);
+
+        return $lines === [] ? null : new HtmlString('<span class="jl-block">'.implode('', array_map(fn ($l) => '<span>'.e($l).'</span>', $lines)).'</span>');
+    }
+
+    /** Under the resi: the provider's order number and whether the label was printed (by whom, how often). */
+    public static function courierBlock(Shipment $r, string $tz): HtmlString
+    {
+        $printed = match (true) {
+            ! $r->printable() => null,
+            $r->printed_at !== null => 'Label dicetak '.$r->printed_at->timezone($tz)->translatedFormat('d M H:i')
+                .($r->printer?->name ? ' · '.$r->printer->name : '').($r->print_count > 1 ? ' · '.$r->print_count.'x' : ''),
+            default => 'Label belum dicetak',
+        };
+
+        return new HtmlString('<span class="jl-block">'
+            .(filled($r->provider_order_no) && filled($r->awb) ? '<span class="jl-muted">No. order '.e(config('carriers.labels.'.$r->provider, 'Everpro')).': '.e($r->provider_order_no).'</span>' : '')
+            .($printed ? '<span class="'.($r->printed_at ? 'jl-muted' : 'jl-warn').'">'.e($printed).'</span>' : '')
+            .'</span>');
     }
 
     public static function onPickupFailedTab(mixed $livewire): bool

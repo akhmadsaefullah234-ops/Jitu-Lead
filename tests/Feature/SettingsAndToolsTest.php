@@ -137,7 +137,10 @@ class SettingsAndToolsTest extends TestCase
         $dashboard = $this->get($this->base($tenant))->assertOk();
 
         $this->assertSame($expected, $this->sidebar($dashboard));
-        $this->assertDoesNotMatchRegularExpression('/data-group-label="[^"]+"/', $dashboard->getContent(), 'no group that opens and closes');
+        // Prompt BB: the same menu in groups that fold; the menu names stay as they were.
+        preg_match_all('/data-group-label="([^"]+)"/', $dashboard->getContent(), $groups);
+        $this->assertContains('Penjualan', $groups[1]);
+        $this->assertSame([], array_diff(array_unique($groups[1]), ['Penjualan', 'Pemasaran', 'Lainnya']), 'only the three groups');
         $this->assertSame(['retail' => 'Produk', 'properti' => 'Properti', 'digital' => 'Produk digital'][$industry], PropertyResource::getNavigationLabel());
 
         $page = $this->get(SettingsAndTools::getUrl());

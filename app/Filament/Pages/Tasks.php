@@ -39,6 +39,9 @@ class Tasks extends Page implements HasActions, HasTable
 
     protected static ?int $navigationSort = 5;
 
+    /** Sidebar group (App\Providers\Filament\AppPanelProvider::navigationGroups). */
+    protected static string|\UnitEnum|null $navigationGroup = 'Penjualan';
+
     public static function getNavigationBadge(): ?string
     {
         $late = LeadResource::onlyVisibleLeads(Lead::query())->overdue()->count();
