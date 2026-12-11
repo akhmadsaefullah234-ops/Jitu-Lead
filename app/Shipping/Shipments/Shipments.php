@@ -821,21 +821,21 @@ class Shipments
         $parts = (array) $lead->shipping_address_parts;
 
         return new OrderRequest(
-                $shipment->client_order_no, (string) $shipment->rate_code,
-                [
-                    'name' => (string) $account->setting('sender_name'), 'phone' => LocalPhone::number((string) $account->setting('sender_phone')),
-                    'address' => (string) $account->setting('sender_address'), 'location_id' => (string) $account->setting('origin_id'), 'postal_code' => $this->originPostal($account),
-                    'sub_district' => $this->originSubDistrict($account),
-                ],
-                [
-                    'name' => trim($lead->name), 'phone' => LocalPhone::number($lead->phone), 'address' => trim((string) $lead->shipping_address),
-                    'location_id' => (string) data_get($request, 'destination.id'), 'postal_code' => data_get($request, 'destination.postalCode') ?: ($parts['kode_pos'] ?? null),
-                    'sub_district' => data_get($request, 'destination.subDistrict') ?: null, 'note' => array_key_exists('note', $request) ? $request['note'] : self::addressNote($lead),
-                ],
-                (int) $shipment->weight_grams, (string) ($request['description'] ?? ''), (int) ($request['item_value'] ?? 0),
-                $shipment->is_cod, (int) $shipment->cod_amount, (int) $shipment->price, (bool) ($request['insurance'] ?? $account->setting('insurance', false)),
-                (string) ($request['shipment_type'] ?? 'PICKUP'), $request['pickup_time'] ?? null, $request['dimensions'] ?? null, (array) ($request['rate'] ?? []),
-            );
+            $shipment->client_order_no, (string) $shipment->rate_code,
+            [
+                'name' => (string) $account->setting('sender_name'), 'phone' => LocalPhone::number((string) $account->setting('sender_phone')),
+                'address' => (string) $account->setting('sender_address'), 'location_id' => (string) $account->setting('origin_id'), 'postal_code' => $this->originPostal($account),
+                'sub_district' => $this->originSubDistrict($account),
+            ],
+            [
+                'name' => trim($lead->name), 'phone' => LocalPhone::number($lead->phone), 'address' => trim((string) $lead->shipping_address),
+                'location_id' => (string) data_get($request, 'destination.id'), 'postal_code' => data_get($request, 'destination.postalCode') ?: ($parts['kode_pos'] ?? null),
+                'sub_district' => data_get($request, 'destination.subDistrict') ?: null, 'note' => array_key_exists('note', $request) ? $request['note'] : self::addressNote($lead),
+            ],
+            (int) $shipment->weight_grams, (string) ($request['description'] ?? ''), (int) ($request['item_value'] ?? 0),
+            $shipment->is_cod, (int) $shipment->cod_amount, (int) $shipment->price, (bool) ($request['insurance'] ?? $account->setting('insurance', false)),
+            (string) ($request['shipment_type'] ?? 'PICKUP'), $request['pickup_time'] ?? null, $request['dimensions'] ?? null, (array) ($request['rate'] ?? []),
+        );
     }
 
     /**

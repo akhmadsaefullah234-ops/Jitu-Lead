@@ -28,6 +28,7 @@ use App\Models\AiDraft;
 use App\Models\CarrierAccount;
 use App\Models\LabelBatch;
 use App\Models\Lead;
+use App\Models\LostReason;
 use App\Models\Property;
 use App\Models\Shipment;
 use App\Models\ShipmentNotice;
@@ -47,6 +48,7 @@ use App\Shipping\Shipments\LinkPayment;
 use App\Shipping\Shipments\ProviderLocations;
 use App\Shipping\Shipments\ResiImport;
 use App\Shipping\Shipments\Shipments;
+use App\Shipping\Shipments\ShippingTasks;
 use App\Support\CurrentTenant;
 use App\Support\PhoneNumber;
 use App\Support\SpreadsheetReader;
@@ -2969,15 +2971,15 @@ class EverproShippingTest extends TestCase
         $admin = $this->adminOf($this->shop);
 
         // An open stage keeps them (still waiting for a resi).
-        $this->inShop(fn () => app(MoveLeadToStage::class)($lead->fresh(), $this->inShop(fn () => $stages->stage(RetailStages::PAYMENT)), $admin));
+        $this->inShop(fn () => app(MoveLeadToStage::class)($lead->fresh(), $stages->stage(RetailStages::PAYMENT), $admin));
         $this->assertNotSoftDeleted($this->inShop(fn () => $attempt->fresh()));
 
-        $this->inShop(fn () => app(MoveLeadToStage::class)($lead->fresh(), $this->inShop(fn () => $stages->stage(RetailStages::CANCELLED)), $admin));
+        $this->inShop(fn () => app(MoveLeadToStage::class)($lead->fresh(), $stages->stage(RetailStages::CANCELLED), $admin, ['lost_reason_id' => LostReason::query()->value('id')]));
 
         $this->inShop(function () use ($attempt, $withAwb, $withOrder, $lead) {
             $this->assertSoftDeleted($attempt->fresh());
-            $this->assertNotSoftDeleted($withAwb->fresh(), 'A tracking number exists: never touched.');
-            $this->assertNotSoftDeleted($withOrder->fresh(), 'An order at Everpro: never touched.');
+            $this->assertNotSoftDeleted($withAwb->fresh()); // a tracking number exists: never touched
+            $this->assertNotSoftDeleted($withOrder->fresh()); // an order at Everpro: never touched
             $this->assertTrue($lead->activities()->where('body', 'like', 'Percobaan resi gagal '.$attempt->client_order_no.' disingkirkan dari daftar otomatis: lead pindah ke tahap%')->exists());
         });
     }
@@ -3084,7 +3086,7 @@ class EverproShippingTest extends TestCase
 
         Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])
             ->mountAction('createShipment')
-            ->assertSee('Bukti transfer pembeli masih menunggu dicek')
+            ->assertSchemaComponentVisible('proofNotice')
             ->callMountedAction()->assertHasNoActionErrors();
 
         $lead = $this->inShop(fn () => $lead->fresh());
@@ -3133,8 +3135,11 @@ class EverproShippingTest extends TestCase
         $other = $this->order('transfer', '6281234567892', ['payment_proof_at' => now()->subHour()]);
         $this->actingInTenant($admin, $this->shop);
         Livewire::test(EditLead::class, ['record' => $other->getRouteKey()])
-            ->mountAction('linkShipment')->fillForm(['payment' => 'transfer'])
-            ->assertSee('Bukti transfer pembeli masih menunggu dicek');
+            ->mountAction('linkShipment')->fillForm(['payment' => 'cod'])
+            ->assertSchemaComponentHidden('proofNotice')
+            ->fillForm(['payment' => 'transfer'])
+            ->assertSchemaComponentVisible('proofNotice');
+        $this->assertStringContainsString('lead dicatat "Pembayaran diterima"', ShipmentActions::PROOF_NOTICE);
     }
 
     public function test_pembayaran_diterima_from_the_lead_list_and_perlu_ditindak(): void
@@ -3151,7 +3156,7 @@ class EverproShippingTest extends TestCase
             ->callAction(TestAction::make('paymentReceived')->table($fromList));
         $this->assertNotNull($this->inShop(fn () => $fromList->fresh()->paid_at));
 
-        $row = collect($this->inShop(fn () => \App\Shipping\Shipments\ShippingTasks::rows()))->firstWhere('key', 'payment_proof');
+        $row = collect($this->inShop(fn () => ShippingTasks::rows()))->firstWhere('key', 'payment_proof');
         $this->assertSame(1, $row['count']);
         $this->assertSame([$fromTasks->id], array_column($row['leads'], 'id'));
 
@@ -3161,6 +3166,6 @@ class EverproShippingTest extends TestCase
         $lead = $this->inShop(fn () => $fromTasks->fresh());
         $this->assertNotNull($lead->paid_at);
         $this->assertNull($lead->payment_proof_at);
-        $this->assertNull(collect($this->inShop(fn () => \App\Shipping\Shipments\ShippingTasks::rows()))->firstWhere('key', 'payment_proof'));
+        $this->assertNull(collect($this->inShop(fn () => ShippingTasks::rows()))->firstWhere('key', 'payment_proof'));
     }
 }
