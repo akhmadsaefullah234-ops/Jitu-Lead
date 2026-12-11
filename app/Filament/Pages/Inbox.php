@@ -14,6 +14,7 @@ use App\Automation\StageAutomationSettings;
 use App\Catalog\ProductMatcher;
 use App\Enums\MessageStatus;
 use App\Enums\Role;
+use App\Filament\Concerns\MovesLeadsBetweenStages;
 use App\Filament\Concerns\NotifiesShipmentFormErrors;
 use App\Filament\Resources\Leads\LeadResource;
 use App\Filament\Resources\MediaAssets\MediaAssetResource;
@@ -63,6 +64,7 @@ use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Support\Enums\Size;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Url;
@@ -73,6 +75,7 @@ use Livewire\Attributes\Url;
  */
 class Inbox extends Page
 {
+    use MovesLeadsBetweenStages;
     use NotifiesShipmentFormErrors;
 
     protected string $view = 'filament.pages.inbox';
@@ -177,6 +180,8 @@ class Inbox extends Page
             'parcelAttention' => ParcelFollowUps::attention($conversations->pluck('lead_id')->push($conversation?->lead_id)),
             'parcelFollowUp' => ParcelFollowUps::activeFor($conversation?->lead),
             'conversation' => $conversation?->load(['lead.stage', 'lead.owner', 'lead.property', 'messages.channel']),
+            // The stage panel under the chip (Prompt BB): the board's columns, for a lead this user may move.
+            'stageChoices' => $conversation?->lead && Gate::allows('update', $conversation->lead) ? $this->stageChoices($conversation->lead) : [],
             'decision' => $decision,
             'aiMode' => $conversation?->lastInboundChannel?->ai_mode,
             'aiPausedUntil' => $conversation?->aiPaused() ? $conversation->ai_paused_until : null,
