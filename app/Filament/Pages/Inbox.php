@@ -85,6 +85,9 @@ class Inbox extends Page
 
     protected static ?int $navigationSort = 3;
 
+    /** Sidebar group (App\Providers\Filament\AppPanelProvider::navigationGroups). */
+    protected static string|\UnitEnum|null $navigationGroup = 'Penjualan';
+
     #[Url(as: 'lead')]
     public ?int $leadId = null;
 

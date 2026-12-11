@@ -378,6 +378,14 @@ class Shipment extends Model
             'pickup_failed' => $query->where('state', self::SHIPPED)->whereNull('final_at')->where('status', ShipmentStatus::PICKUP_FAILED),
             'done' => $query->where('status', ShipmentStatus::DELIVERED),
             'cancelled' => $query->where('state', self::CANCELLED),
+            // Summary cards and short tabs of the Pengiriman page (ListShipments::CARDS / GROUPS); the tabs above stay.
+            'needs_awb' => $query->whereIn('state', [self::PENDING, self::ORDERED, self::FAILED]),
+            'shipping' => $query->where('state', self::SHIPPED)->whereNull('final_at')->whereIn('status', [ShipmentStatus::PICKED_UP, ShipmentStatus::IN_TRANSIT]),
+            'out_for_delivery' => $query->where('state', self::SHIPPED)->whereNull('final_at')->where('status', ShipmentStatus::OUT_FOR_DELIVERY),
+            'returns' => $query->whereIn('status', [ShipmentStatus::RETURNING, ShipmentStatus::RETURNED]),
+            'returning' => $query->where('state', self::SHIPPED)->whereNull('final_at')->where('status', ShipmentStatus::RETURNING),
+            'ongoing' => $query->where('state', '!=', self::CANCELLED)->whereNull('final_at'),
+            'finished' => $query->where(fn ($q) => $q->where('state', self::CANCELLED)->orWhereNotNull('final_at')),
             default => $query,
         };
     }

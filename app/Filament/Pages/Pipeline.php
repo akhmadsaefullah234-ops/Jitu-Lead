@@ -56,6 +56,9 @@ class Pipeline extends Page
 
     protected static ?int $navigationSort = 1;
 
+    /** Sidebar group (App\Providers\Filament\AppPanelProvider::navigationGroups). */
+    protected static string|\UnitEnum|null $navigationGroup = 'Penjualan';
+
     public const CARDS_PER_STAGE = 50;
 
     #[Url]

@@ -196,8 +196,11 @@ class PickupFailedTabTest extends TestCase
         ]), $text);
 
         Livewire::test(ListShipments::class)->set('activeTab', 'pickup_failed')
-            ->mountAction('copyAwbs')->assertSee($a->awb)->assertSee($b->awb)->assertSee('Salin')
-            ->assertDontSee($phone)->assertDontSee('Jl. Rahasia');
+            ->mountAction('copyAwbs')->assertSee($a->awb)->assertSee($b->awb)->assertSee('Salin');
+        // The page's Penerima block shows phone and address (Prompt BB); the copied list itself never does.
+        $copied = $this->inShop(fn () => ShipmentResource::awbListData(Shipment::query()->with('lead')->tab('pickup_failed')->get())['text']);
+        $this->assertStringNotContainsString($phone, $copied);
+        $this->assertStringNotContainsString('Jl. Rahasia', $copied);
 
         Livewire::test(ListShipments::class)->set('activeTab', 'pickup_failed')->filterTable('courier', 'SiCepat REG')
             ->mountAction('copyAwbs')->assertSee($b->awb)->assertDontSee($a->awb)->assertDontSee($c->awb);

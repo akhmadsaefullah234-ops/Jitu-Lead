@@ -34,6 +34,9 @@ class Reports extends Page
 
     protected static ?int $navigationSort = 10;
 
+    /** Sidebar group (App\Providers\Filament\AppPanelProvider::navigationGroups). */
+    protected static string|\UnitEnum|null $navigationGroup = 'Lainnya';
+
     /** "Laporan" stays lit on its "AI dan Survei" tab. */
     public static function getNavigationItemActiveRoutePattern(): string|array
     {

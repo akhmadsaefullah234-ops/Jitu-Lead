@@ -29,6 +29,9 @@ class SettingsAndTools extends Page
 
     protected static ?int $navigationSort = 95;
 
+    /** Sidebar group (App\Providers\Filament\AppPanelProvider::navigationGroups). */
+    protected static string|\UnitEnum|null $navigationGroup = 'Lainnya';
+
     public const LABEL = 'Pengaturan & Alat';
 
     /** Hidden when nothing on it may be opened. */
