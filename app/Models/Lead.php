@@ -10,6 +10,7 @@ use App\Enums\StageType;
 use App\LeadForms\FormFields;
 use App\Models\Concerns\BelongsToTenant;
 use App\Shipping\Shipments\ProviderLocations;
+use App\Shipping\Shipments\Shipments;
 use App\Support\CurrentTenant;
 use App\Support\PhoneNumber;
 use App\Tracking\PipelineConversions;
@@ -128,6 +129,25 @@ class Lead extends Model
         });
         // The same moments put WhatsApp Business labels on the chat (trial, off by default).
         static::saved(fn (Lead $lead) => BusinessLabels::saved($lead));
+        // Prompt BC: a lead moved to a lost stage (Batal) takes its refused resi attempts off the lists (never a
+        // parcel with an order at the provider: Shipments::clearFailedAttempts).
+        static::saved(function (Lead $lead) {
+            if (! $lead->wasChanged('stage_id') || $lead->stage_id === null || app(CurrentTenant::class)->get() === null) {
+                return;
+            }
+
+            $stage = $lead->relationLoaded('stage') && $lead->stage?->getKey() === $lead->stage_id ? $lead->stage : Stage::query()->find($lead->stage_id);
+
+            if ($stage?->type !== StageType::Lost) {
+                return;
+            }
+
+            try {
+                app(Shipments::class)->clearFailedAttempts($lead, 'lead pindah ke tahap '.$stage->name, actor: ($user = auth()->user()) instanceof User ? $user : null);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        });
     }
 
     protected function casts(): array

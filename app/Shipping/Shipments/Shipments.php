@@ -37,6 +37,7 @@ use App\Shipping\ZoneShippingRates;
 use App\Support\CurrentTenant;
 use App\Support\PhoneNumber;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -92,6 +93,34 @@ class Shipments
     public static function unpaid(Lead $lead, ?string $payment): bool
     {
         return $payment !== null && $payment !== 'cod' && $lead->paid_at === null && $lead->payment_proof_at === null;
+    }
+
+    /** Prompt BC: a transfer (not COD) whose buyer sent a proof that nobody has marked "Pembayaran diterima" yet. */
+    public static function proofWaiting(Lead $lead, ?string $payment): bool
+    {
+        return $payment !== null && $payment !== 'cod' && $lead->paid_at === null && $lead->payment_proof_at !== null;
+    }
+
+    /**
+     * Prompt BC: a person (never the automatic resi, never the AI) who makes or links a resi for a transfer whose
+     * proof waits has checked the money: the "Pembayaran diterima" path runs, noted as coming from the resi. The
+     * Buat resi and Hubungkan resi dialogs say so before the button is pressed. True when it was recorded.
+     */
+    public function paymentCheckedByResi(Lead $lead, ?User $actor, bool $cod, string $how): bool
+    {
+        if ($actor === null || ! self::proofWaiting($lead, $cod ? 'cod' : 'transfer')) {
+            return false;
+        }
+
+        $automation = app(StageAutomation::class);
+
+        if (! $automation->canConfirmPayment($lead)) {
+            return false;
+        }
+
+        $automation->paymentReceived($lead, $actor, $how);
+
+        return true;
     }
 
     /** What the chat says about paying, for the agent to confirm: the lead's unconfirmed one, else read from the messages. */
@@ -455,6 +484,8 @@ class Shipments
                     'destination' => $draft->destination->toArray(), 'item_value' => $draft->itemValue, 'description' => $draft->description,
                     'pickup_time' => $draft->pickupTimes[0] ?? null, 'shipment_type' => $draft->shipmentType, 'by' => $actor?->getKey(), 'rate' => $draft->rate->meta,
                     'dimensions' => $draft->dimensions, 'note' => $draft->note, 'insurance' => $draft->insurance, 'edits' => $draft->edits ?: null,
+                    // When the rate (and its signature) was fetched: kept to tell an expired signature from a changed value.
+                    'rated_at' => now()->toIso8601String(),
                 ],
             ];
 
@@ -474,6 +505,10 @@ class Shipments
 
         if ($result[1]) {
             $lead->activities()->create(['user_id' => $actor?->getKey(), 'type' => 'note', 'body' => ($automatic ? 'Otomatis membuat' : 'Membuat').' kiriman '.$result[0]->courier.' lewat '.config('carriers.labels.'.$result[0]->provider, $result[0]->provider).' ('.$result[0]->client_order_no.').']);
+
+            if (! $automatic) {
+                $this->paymentCheckedByResi($lead, $actor, $draft->cod, 'pembuatan resi '.$result[0]->client_order_no);
+            }
             CreateShipment::dispatch($result[0]->getKey(), $this->current->id());
         }
 
@@ -700,8 +735,6 @@ class Shipments
         $account = $this->account() ?? throw new CarrierException('Pengiriman otomatis belum diatur.', CarrierException::AUTH);
         $provider = $this->provider();
         $lead = $shipment->lead;
-        $request = (array) $shipment->request;
-        $parts = (array) $lead->shipping_address_parts;
         $shipment->forceFill(['attempts' => $shipment->attempts + 1])->save();
 
         if ($shipment->state === Shipment::PENDING && ! $shipment->is_cod) {
@@ -717,22 +750,17 @@ class Shipments
         }
 
         if ($shipment->state === Shipment::PENDING) {
-            $order = $provider->createOrder(new OrderRequest(
-                $shipment->client_order_no, (string) $shipment->rate_code,
-                [
-                    'name' => (string) $account->setting('sender_name'), 'phone' => LocalPhone::number((string) $account->setting('sender_phone')),
-                    'address' => (string) $account->setting('sender_address'), 'location_id' => (string) $account->setting('origin_id'), 'postal_code' => $this->originPostal($account),
-                    'sub_district' => $this->originSubDistrict($account),
-                ],
-                [
-                    'name' => trim($lead->name), 'phone' => LocalPhone::number($lead->phone), 'address' => trim((string) $lead->shipping_address),
-                    'location_id' => (string) data_get($request, 'destination.id'), 'postal_code' => data_get($request, 'destination.postalCode') ?: ($parts['kode_pos'] ?? null),
-                    'sub_district' => data_get($request, 'destination.subDistrict') ?: null, 'note' => array_key_exists('note', $request) ? $request['note'] : self::addressNote($lead),
-                ],
-                (int) $shipment->weight_grams, (string) ($request['description'] ?? ''), (int) ($request['item_value'] ?? 0),
-                $shipment->is_cod, (int) $shipment->cod_amount, (int) $shipment->price, (bool) ($request['insurance'] ?? $account->setting('insurance', false)),
-                (string) ($request['shipment_type'] ?? 'PICKUP'), $request['pickup_time'] ?? null, $request['dimensions'] ?? null, (array) ($request['rate'] ?? []),
-            ));
+            try {
+                $order = $provider->createOrder($this->orderRequest($shipment, $account, $lead));
+            } catch (CarrierException $e) {
+                // Prompt BC: Everpro refused the rate's signature. Only when it surely made no order: a fresh rate
+                // with the same values as the order, and one more try. Never a second order.
+                if (! $this->freshRateAfterSignKey($shipment, $provider, $account, $e)) {
+                    throw $e;
+                }
+
+                $order = $provider->createOrder($this->orderRequest($shipment, $account, $lead));
+            }
 
             $shipment->forceFill(array_filter([
                 'state' => Shipment::ORDERED, 'order_id' => $order->orderId, 'price' => $order->price, 'cod_amount' => $shipment->is_cod ? ($order->codAmount ?? $shipment->cod_amount) : null,
@@ -784,6 +812,117 @@ class Shipments
         }
 
         FetchShipmentAwb::dispatch($shipment->getKey(), $this->current->id())->delay(now()->addMinutes(FetchShipmentAwb::EVERY_MINUTES));
+    }
+
+    /** What placing a parcel sends: the agent's checked details kept at booking, the sender from the settings. */
+    private function orderRequest(Shipment $shipment, CarrierAccount $account, Lead $lead): OrderRequest
+    {
+        $request = (array) $shipment->request;
+        $parts = (array) $lead->shipping_address_parts;
+
+        return new OrderRequest(
+            $shipment->client_order_no, (string) $shipment->rate_code,
+            [
+                'name' => (string) $account->setting('sender_name'), 'phone' => LocalPhone::number((string) $account->setting('sender_phone')),
+                'address' => (string) $account->setting('sender_address'), 'location_id' => (string) $account->setting('origin_id'), 'postal_code' => $this->originPostal($account),
+                'sub_district' => $this->originSubDistrict($account),
+            ],
+            [
+                'name' => trim($lead->name), 'phone' => LocalPhone::number($lead->phone), 'address' => trim((string) $lead->shipping_address),
+                'location_id' => (string) data_get($request, 'destination.id'), 'postal_code' => data_get($request, 'destination.postalCode') ?: ($parts['kode_pos'] ?? null),
+                'sub_district' => data_get($request, 'destination.subDistrict') ?: null, 'note' => array_key_exists('note', $request) ? $request['note'] : self::addressNote($lead),
+            ],
+            (int) $shipment->weight_grams, (string) ($request['description'] ?? ''), (int) ($request['item_value'] ?? 0),
+            $shipment->is_cod, (int) $shipment->cod_amount, (int) $shipment->price, (bool) ($request['insurance'] ?? $account->setting('insurance', false)),
+            (string) ($request['shipment_type'] ?? 'PICKUP'), $request['pickup_time'] ?? null, $request['dimensions'] ?? null, (array) ($request['rate'] ?? []),
+        );
+    }
+
+    /**
+     * The price check for exactly what the order sends (same places, weight, value, COD total, insurance,
+     * dimensions, shipment type): asked again when Everpro refuses the rate's signature.
+     */
+    private function rateRequestFor(Shipment $shipment, CarrierAccount $account, Lead $lead): RateRequest
+    {
+        $order = $this->orderRequest($shipment, $account, $lead);
+
+        return new RateRequest(
+            (string) $account->setting('origin_id'), (string) data_get($shipment->request, 'destination.id'), $order->weightGrams, $order->itemValue, $order->cod,
+            $order->insurance, $order->shipmentType, $order->dimensions,
+            $order->shipper['postal_code'] ?? null, $order->receiver['postal_code'] ?? null, $order->shipper['sub_district'] ?? null, $order->receiver['sub_district'] ?? null,
+            $order->cod ? $order->codAmount : null,
+        );
+    }
+
+    /** Everpro's "Invalid sign key. Sign key generated from several fields below: ..." on placing an order. */
+    public static function invalidSignKey(CarrierException $e): bool
+    {
+        return $e->kind === CarrierException::REJECTED && preg_match('/invalid\s*sign(ed)?[\s_]*key/i', (string) ($e->providerMessage ?? $e->getMessage())) === 1;
+    }
+
+    /**
+     * Prompt BC, "Invalid sign key": the order call was refused, so Everpro made no order with it. Tried once per
+     * parcel, and only when nothing of it is at Everpro (no order id, no Everpro number, no tracking number, and
+     * no order of this buyer in Everpro's list since booking). The same courier service is priced again for
+     * exactly what the order sends, its new rate (signature) is kept, and the order is sent once more. False
+     * when any of that does not hold: the parcel then fails as before, with Everpro's words.
+     */
+    private function freshRateAfterSignKey(Shipment $shipment, CarrierProvider $provider, CarrierAccount $account, CarrierException $e): bool
+    {
+        if (! self::invalidSignKey($e) || $shipment->state !== Shipment::PENDING || filled($shipment->order_id) || filled($shipment->provider_order_no)
+            || filled($shipment->awb) || data_get($shipment->request, 'sign_key_retry') !== null) {
+            return false;
+        }
+
+        $lead = $shipment->lead;
+        $before = (array) data_get($shipment->request, 'rate', []);
+        $retry = ['at' => now()->toIso8601String(), 'price_before' => (int) $shipment->price,
+            'rated_at' => data_get($shipment->request, 'rated_at'), 'provider_message' => mb_substr((string) ($e->providerMessage ?? $e->getMessage()), 0, 250)];
+
+        // Marked before anything else is asked: whatever happens next, never a third call for this parcel.
+        $shipment->forceFill(['request' => ['sign_key_retry' => $retry] + (array) $shipment->request])->save();
+
+        try {
+            if ($provider instanceof ListsOrders) {
+                [$remote, $choices] = $this->remoteMatch($provider, $shipment);
+
+                if ($remote !== null || $choices !== []) {
+                    $this->signKeyNote($shipment, $retry + ['outcome' => 'order_found'], 'Ada order Everpro yang cocok dengan pembeli ini sejak kiriman dibuat, jadi order tidak dikirim ulang.');
+
+                    return false;
+                }
+            }
+
+            $rate = collect($provider->rates($this->rateRequestFor($shipment, $account, $lead)))
+                ->first(fn (CarrierRate $r) => $r->code === (string) $shipment->rate_code && $r->name() === (string) $shipment->courier);
+        } catch (CarrierException $again) {
+            $this->signKeyNote($shipment, $retry + ['outcome' => 'check_failed'], 'Ongkir belum bisa diambil ulang: '.$again->getMessage());
+
+            return false;
+        }
+
+        if ($rate === null) {
+            $this->signKeyNote($shipment, $retry + ['outcome' => 'rate_gone'], 'Layanan '.$shipment->courier.' tidak ada lagi di ongkir terbaru.');
+
+            return false;
+        }
+
+        $retry += ['outcome' => 'retried', 'price_after' => $rate->price,
+            'changed' => array_values(array_keys(array_filter(Arr::except($rate->meta, ['signed_key']), fn ($v, $k) => ($before[$k] ?? null) !== $v, ARRAY_FILTER_USE_BOTH)))];
+        $shipment->forceFill(['price' => $rate->price, 'request' => ['rate' => $rate->meta, 'rated_at' => now()->toIso8601String(), 'sign_key_retry' => $retry] + (array) $shipment->request])->save();
+        $rp = fn (int $v) => 'Rp'.number_format($v, 0, ',', '.');
+        $this->signKeyNote($shipment, $retry, 'Ongkir '.$shipment->courier.' diambil ulang ('.$rp($rate->price)
+            .($rate->price !== $retry['price_before'] ? ', sebelumnya '.$rp($retry['price_before']) : '').') dan order dikirim sekali lagi. Belum ada order Everpro untuk kiriman ini.');
+
+        return true;
+    }
+
+    /** What happened after "Invalid sign key": on the lead, and as a warning with the facts (no buyer data) to find the cause. */
+    private function signKeyNote(Shipment $shipment, array $retry, string $said): void
+    {
+        $shipment->forceFill(['request' => ['sign_key_retry' => $retry] + (array) $shipment->request])->save();
+        $shipment->lead->activities()->create(['type' => 'note', 'body' => 'Everpro menolak tanda ongkir kiriman '.$shipment->client_order_no.' ("Invalid sign key"). '.$said]);
+        Log::warning('Everpro invalid sign key', ['tenant' => $this->current->id(), 'shipment' => $shipment->getKey()] + Arr::except($retry, ['provider_message']));
     }
 
     /**
@@ -1015,6 +1154,45 @@ class Shipments
         // The existing tracking flow: number on the lead, WhatsApp to the buyer (once), lead to Dikemas & dikirim.
         $note = app(StageAutomation::class)->shipped($lead, $shipment->courier, $awb, $this->actor($shipment));
         $lead->activities()->create(['type' => 'note', 'body' => 'Resi '.$awb.' ('.$shipment->courier.') terbit otomatis. '.$note]);
+        $this->clearFailedAttempts($lead, 'lead sudah mendapat resi '.$awb, $shipment);
+    }
+
+    /**
+     * Prompt BC: refused attempts that never reached the provider (failed, no order_id, no provider_order_no, no
+     * tracking number: Shipment::deletable()) leave the lists once they no longer matter, because the lead got
+     * another resi (made again or linked) or the order was cancelled. Soft deleted like "Hapus", with one note on
+     * the lead. A parcel with anything at the provider is never touched. Returns how many were taken off.
+     */
+    public function clearFailedAttempts(Lead $lead, string $why, ?Shipment $keep = null, ?User $actor = null): int
+    {
+        $stale = Shipment::query()->where('lead_id', $lead->getKey())->where('state', Shipment::FAILED)
+            ->when($keep !== null, fn ($q) => $q->whereKeyNot($keep->getKey()))->orderBy('id')->get()
+            ->filter(fn (Shipment $s) => self::staleAttempt($s))->values();
+
+        if ($stale->isEmpty()) {
+            return 0;
+        }
+
+        DB::transaction(function () use ($stale, $lead, $why, $actor) {
+            foreach ($stale as $shipment) {
+                ShipmentNotice::query()->where('shipment_id', $shipment->getKey())->where('state', ShipmentNotice::PENDING)
+                    ->update(['state' => ShipmentNotice::SKIPPED, 'note' => 'Percobaan resi gagal disingkirkan', 'updated_at' => now()]);
+                $shipment->forceFill(['deleted_by' => $actor?->getKey()])->save();
+                $shipment->delete();
+            }
+
+            $lead->activities()->create(['user_id' => $actor?->getKey(), 'type' => 'note',
+                'body' => 'Percobaan resi gagal '.$stale->pluck('client_order_no')->implode(', ').' disingkirkan dari daftar otomatis: '.$why.'.']);
+        });
+
+        return $stale->count();
+    }
+
+    /** A failed attempt with nothing at the provider (Shipment::deletable(), and only that kind of it). */
+    public static function staleAttempt(Shipment $shipment): bool
+    {
+        return $shipment->state === Shipment::FAILED && blank($shipment->order_id) && blank($shipment->provider_order_no)
+            && blank($shipment->awb) && ! $shipment->manual() && $shipment->deletable();
     }
 
     public function failed(Shipment $shipment, CarrierException $e): void
@@ -1320,6 +1498,8 @@ class Shipments
         $lead->activities()->create(['user_id' => $actor?->getKey(), 'type' => 'note', 'body' => 'Resi '.$awb.' ('.$courier.') dihubungkan'.($actor ? ' oleh '.$actor->name : '').'. '
             .'Cara bayar: '.LinkPayment::label($cod, $codAmount).' ('.LinkPayment::SOURCES[$source].'). '.$note
             .($warnings !== [] ? ' Peringatan: '.implode(' ', $warnings) : '')]);
+        $this->clearFailedAttempts($lead, 'resi '.$awb.' dihubungkan', $shipment, $actor);
+        $this->paymentCheckedByResi($lead, $actor, $cod, 'resi '.$awb.' yang dihubungkan');
 
         try {
             $result = $this->trackOnce($shipment);

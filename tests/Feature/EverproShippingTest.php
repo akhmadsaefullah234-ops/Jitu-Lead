@@ -28,6 +28,7 @@ use App\Models\AiDraft;
 use App\Models\CarrierAccount;
 use App\Models\LabelBatch;
 use App\Models\Lead;
+use App\Models\LostReason;
 use App\Models\Property;
 use App\Models\Shipment;
 use App\Models\ShipmentNotice;
@@ -47,6 +48,7 @@ use App\Shipping\Shipments\LinkPayment;
 use App\Shipping\Shipments\ProviderLocations;
 use App\Shipping\Shipments\ResiImport;
 use App\Shipping\Shipments\Shipments;
+use App\Shipping\Shipments\ShippingTasks;
 use App\Support\CurrentTenant;
 use App\Support\PhoneNumber;
 use App\Support\SpreadsheetReader;
@@ -126,6 +128,9 @@ class EverproShippingTest extends TestCase
     private bool $orderDataNull = false;
 
     private ?string $orderError = null;
+
+    /** Next answers of /v2/orders that Everpro refuses with a 400 and this message, in turn (Prompt BC). */
+    private array $orderErrors = [];
 
     private bool $locationDown = false;
 
@@ -223,6 +228,7 @@ class EverproShippingTest extends TestCase
                 : Http::response(['message' => 'not found', 'data' => []], 404),
             $path === '/shipment/v2/rates' => $ok(self::ratesFixture(($r->data()['is_cod'] ?? false) === true)),
             $path === '/shipment/v1/pickup-times' => $ok(['available_pickup_time' => [['rate_code' => 'REG23', 'pickup_time_list' => [['date' => '2026-11-05', 'pickup_times' => [['start_at' => '2026-11-05T07:00:00Z', 'end_at' => '2026-11-05T09:00:00Z']]]]]]]),
+            $path === '/shipment/v2/orders' && $this->orderErrors !== [] => Http::response(['message' => array_shift($this->orderErrors), 'data' => null], 400),
             $path === '/shipment/v2/orders' && $this->orderError !== null => Http::response(['message' => $this->orderError], 422),
             $path === '/shipment/v2/orders' && $this->orderDataNull => $this->listed($r, $ok(null)),
             str_ends_with($path, '/generate') && $this->generateError !== null => Http::response(['message' => $this->generateError], $this->generateStatus),
@@ -2899,5 +2905,267 @@ class EverproShippingTest extends TestCase
 
         $this->assertFalse($this->inShop(fn () => $shipment->fresh()->trackingStale()));
         $this->assertNull($this->inShop(fn () => ShipmentResource::trackingWarning()));
+    }
+    // ---- Prompt BC: numbers in Pengiriman that match what really happened ---------------------------------------
+
+    private const SIGN_KEY = 'Invalid sign key. Sign key generated from several fields below: user id, sender location, receiver location, package dimensions (height, width, length), package type id, is use insurance, shipment price';
+
+    /** A refused attempt kept from before: failed, nothing at Everpro unless $extra says so. */
+    private function failedAttempt(Lead $lead, int $sequence, array $extra = []): Shipment
+    {
+        return $this->inShop(fn () => Shipment::query()->create($extra + [
+            'lead_id' => $lead->id, 'provider' => 'everpro', 'sequence' => $sequence, 'client_order_no' => 'JL-'.$this->shop->id.'-'.$lead->id.'-'.$sequence,
+            'courier' => 'JNE REG', 'rate_code' => 'REG23', 'state' => Shipment::FAILED, 'error' => 'Everpro menolak permintaan: '.self::SIGN_KEY, 'is_cod' => true, 'cod_amount' => 310000,
+        ]));
+    }
+
+    public function test_failed_attempts_without_an_everpro_order_leave_when_a_resi_is_linked(): void
+    {
+        $this->configure();
+        $lead = $this->packed();
+        $old = $this->failedAttempt($lead, 1);
+        $older = $this->failedAttempt($lead, 2);
+        // Booked at Everpro after all (its own TRD number): never touched.
+        $atEverpro = $this->failedAttempt($lead, 3, ['provider_order_no' => 'TRD2026110500009']);
+
+        $this->link($lead, 'JNE7700112233');
+
+        $this->inShop(function () use ($old, $older, $atEverpro, $lead) {
+            $this->assertSoftDeleted($old->fresh());
+            $this->assertSoftDeleted($older->fresh());
+            $this->assertNotSoftDeleted($atEverpro->fresh());
+            $this->assertSame(Shipment::FAILED, $atEverpro->fresh()->state);
+            $note = $lead->activities()->where('body', 'like', 'Percobaan resi gagal%')->sole();
+            $this->assertStringContainsString($old->client_order_no.', '.$older->client_order_no, $note->body);
+            $this->assertStringContainsString('resi JNE7700112233 dihubungkan', $note->body);
+            $this->assertSame(1, Shipment::query()->tab('needs_awb')->count(), 'Only the parcel with an Everpro order still counts in Perlu resi / gagal buat resi.');
+        });
+    }
+
+    public function test_failed_attempts_leave_when_a_resi_is_made_again_and_issued(): void
+    {
+        $this->configure();
+        $lead = $this->order('cod');
+        $first = $this->failedAttempt($lead, 1);
+        $second = $this->failedAttempt($lead, 2);
+
+        // Buat resi again: the newest refused attempt is booked again under its number, the older one leaves once the resi is out.
+        $shipment = $this->book($lead);
+
+        $this->assertSame($second->id, $shipment->id);
+        $this->assertSame(Shipment::SHIPPED, $shipment->state);
+        $this->inShop(function () use ($first, $lead) {
+            $this->assertSoftDeleted($first->fresh());
+            $this->assertTrue($lead->activities()->where('body', 'like', 'Percobaan resi gagal '.$first->client_order_no.' disingkirkan%lead sudah mendapat resi JNE0001234%')->exists());
+        });
+    }
+
+    public function test_failed_attempts_leave_when_the_order_is_cancelled_but_not_on_other_moves(): void
+    {
+        $this->configure();
+        $lead = $this->packed();
+        $attempt = $this->failedAttempt($lead, 1);
+        $withAwb = $this->failedAttempt($lead, 2, ['awb' => 'JNE0005555']);
+        $withOrder = $this->failedAttempt($lead, 3, ['order_id' => 'ER-77']);
+        $stages = new RetailStages;
+        $admin = $this->adminOf($this->shop);
+
+        // An open stage keeps them (still waiting for a resi).
+        $this->inShop(fn () => app(MoveLeadToStage::class)($lead->fresh(), $stages->stage(RetailStages::PAYMENT), $admin));
+        $this->assertNotSoftDeleted($this->inShop(fn () => $attempt->fresh()));
+
+        $this->inShop(fn () => app(MoveLeadToStage::class)($lead->fresh(), $stages->stage(RetailStages::CANCELLED), $admin, ['lost_reason_id' => LostReason::query()->value('id')]));
+
+        $this->inShop(function () use ($attempt, $withAwb, $withOrder, $lead) {
+            $this->assertSoftDeleted($attempt->fresh());
+            $this->assertNotSoftDeleted($withAwb->fresh()); // a tracking number exists: never touched
+            $this->assertNotSoftDeleted($withOrder->fresh()); // an order at Everpro: never touched
+            $this->assertTrue($lead->activities()->where('body', 'like', 'Percobaan resi gagal '.$attempt->client_order_no.' disingkirkan dari daftar otomatis: lead pindah ke tahap%')->exists());
+        });
+    }
+
+    public function test_an_invalid_sign_key_is_priced_again_with_the_orders_own_values_and_sent_once_more(): void
+    {
+        Log::spy();
+        $this->configure();
+        // No shipping cost recorded: the preview priced COD with the goods only, the order sends goods + shipping.
+        $lead = $this->order('cod', extra: ['shipping_cost' => null]);
+        $this->orderErrors = [self::SIGN_KEY];
+
+        $shipment = $this->book($lead);
+
+        $this->assertSame(Shipment::SHIPPED, $shipment->state);
+        $this->assertSame('JNE0001234', $shipment->awb);
+        $orders = $this->callsTo('/shipment/v2/orders');
+        $rates = $this->callsTo('/shipment/v2/rates');
+        $this->assertCount(2, $orders, 'Refused once, sent once more: never a third time.');
+        $this->assertCount(2, $rates, 'Priced again once.');
+        $this->assertSame('sig-jne-reg', $orders[1]['body']['signed_key']);
+        // The second price check asks exactly what the order sends.
+        foreach (['is_cod' => 'is_cod', 'cod_price' => 'cod_price', 'weight' => 'weight', 'item_price' => 'package_price', 'origin_postal_code' => 'shipper_postal_code',
+            'destination_postal_code' => 'receiver_postal_code', 'destination_sub_district_name' => 'receiver_sub_district_name', 'shipment_type' => 'shipment_type'] as $rate => $order) {
+            $this->assertEquals($orders[1]['body'][$order], $rates[1]['body'][$rate], $rate);
+        }
+        $this->assertSame((bool) ($orders[1]['body']['is_use_insurance'] ?? false), (bool) ($rates[1]['body']['is_use_insurance'] ?? false));
+        $this->assertNotEquals($rates[0]['body']['cod_price'], $rates[1]['body']['cod_price'], 'The preview priced another COD total than the order.');
+
+        $retry = data_get($shipment->request, 'sign_key_retry');
+        $this->assertSame('retried', $retry['outcome']);
+        $this->assertNotNull(data_get($shipment->request, 'rated_at'));
+        $this->assertTrue($this->inShop(fn () => $lead->activities()->where('body', 'like', '%Invalid sign key%order dikirim sekali lagi%')->exists()));
+        Log::shouldHaveReceived('warning')->withArgs(fn ($m, $c = []) => $m === 'Everpro invalid sign key' && $c['outcome'] === 'retried')->once();
+    }
+
+    public function test_an_invalid_sign_key_twice_fails_the_parcel_without_a_third_order(): void
+    {
+        $this->configure();
+        $lead = $this->order('cod');
+        $this->orderErrors = [self::SIGN_KEY, self::SIGN_KEY];
+
+        $shipment = $this->book($lead);
+
+        $this->assertSame(Shipment::FAILED, $shipment->state);
+        $this->assertCount(2, $this->callsTo('/shipment/v2/orders'));
+        $this->assertStringContainsString('Invalid sign key', $shipment->error);
+
+        // A Coba lagi does not price again for the same parcel: one fresh rate per parcel.
+        $this->orderErrors = [self::SIGN_KEY];
+        $this->inShop(fn () => app(Shipments::class)->retry($shipment->fresh()));
+        $this->assertCount(3, $this->callsTo('/shipment/v2/orders'));
+        $this->assertCount(2, $this->callsTo('/shipment/v2/rates'));
+    }
+
+    public function test_an_invalid_sign_key_is_not_sent_again_when_everpro_lists_an_order_for_the_buyer(): void
+    {
+        $this->configure();
+        $lead = $this->order('cod');
+        $this->orderErrors = [self::SIGN_KEY];
+        // Everpro's list already has an order of this buyer, same COD total, made today.
+        $this->remoteOrders = [[
+            '_awb' => 'JNE0004321', 'shipment_order_no' => 'TRD2026110500042', 'client_order_no' => 'TRD2026110500042', 'order_reference_id' => '', 'awb_number' => null,
+            'status_id' => 100, 'status' => 'ORDER CREATED', 'order_date' => now('Asia/Jakarta')->addMinute()->format('Y-m-d H:i:s'),
+            'receiver_name' => 'Rina Kartika', 'receiver_phone_number' => '6281234567890', 'package_desc' => 'Tas Badminton Hitam x2', 'package_price' => 300000,
+            'courier_detail' => 'JNE Reguler', 'is_cod' => true, 'total_cod' => 310000, 'shipment_price' => 18000, 'cod_fee' => 4000, 'total_cod_disbursement' => 288000, 'cashback' => 0, 'label_url' => '',
+        ]];
+
+        $shipment = $this->book($lead);
+
+        $this->assertSame(Shipment::FAILED, $shipment->state);
+        $this->assertCount(1, $this->callsTo('/shipment/v2/orders'), 'Never a second order.');
+        $this->assertCount(1, $this->callsTo('/shipment/v2/rates'));
+        $this->assertSame('order_found', data_get($shipment->request, 'sign_key_retry.outcome'));
+        $this->assertTrue($this->inShop(fn () => $lead->activities()->where('body', 'like', '%Ada order Everpro yang cocok%')->exists()));
+    }
+
+    public function test_other_refusals_are_not_priced_again(): void
+    {
+        $this->configure();
+        $lead = $this->order('cod');
+        $this->orderErrors = ['receiver address is invalid'];
+
+        $shipment = $this->book($lead);
+
+        $this->assertSame(Shipment::FAILED, $shipment->state);
+        $this->assertCount(1, $this->callsTo('/shipment/v2/orders'));
+        $this->assertCount(1, $this->callsTo('/shipment/v2/rates'));
+        $this->assertNull(data_get($shipment->request, 'sign_key_retry'));
+    }
+
+    /** A transfer order whose buyer uploaded a proof nobody marked yet. */
+    private function proofWaits(): Lead
+    {
+        return $this->order('transfer', extra: ['payment_proof_at' => now()->subHour()]);
+    }
+
+    public function test_a_staff_buat_resi_for_a_waiting_transfer_proof_records_pembayaran_diterima(): void
+    {
+        $this->configure();
+        $lead = $this->proofWaits();
+        $admin = $this->adminOf($this->shop);
+        $this->actingInTenant($admin, $this->shop);
+
+        Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])
+            ->mountAction('createShipment')
+            ->assertSchemaComponentVisible('proofNotice')
+            ->callMountedAction()->assertHasNoActionErrors();
+
+        $lead = $this->inShop(fn () => $lead->fresh());
+        $this->assertNotNull($lead->paid_at);
+        $this->assertNull($lead->payment_proof_at);
+        $paid = $this->inShop(fn () => $lead->activities()->where('type', 'payment_received')->sole());
+        $this->assertSame($admin->id, $paid->user_id);
+        $this->assertStringContainsString('Pembayaran dikonfirmasi diterima oleh '.$admin->name.' (dari pembuatan resi JL-', $paid->body);
+    }
+
+    public function test_an_automatic_or_system_resi_never_marks_a_transfer_paid(): void
+    {
+        $this->configure();
+        $auto = $this->proofWaits();
+        $system = $this->order('transfer', '6281234567891', ['payment_proof_at' => now()->subHour()]);
+
+        $this->inShop(function () use ($auto, $system) {
+            $service = app(Shipments::class);
+            $service->book($auto, $service->draft($auto), automatic: true);
+            $service->book($system, $service->draft($system));
+        });
+
+        foreach ([$auto, $system] as $lead) {
+            $lead = $this->inShop(fn () => $lead->fresh());
+            $this->assertNull($lead->paid_at);
+            $this->assertNotNull($lead->payment_proof_at);
+            $this->assertFalse($this->inShop(fn () => $lead->activities()->where('type', 'payment_received')->exists()));
+        }
+    }
+
+    public function test_a_staff_link_marks_a_waiting_transfer_paid_but_not_a_cod_parcel(): void
+    {
+        $this->configure();
+        $admin = $this->adminOf($this->shop);
+        $transfer = $this->proofWaits();
+        $cod = $this->order('cod', '6281234567891', ['payment_proof_at' => now()->subHour()]);
+
+        $this->inShop(fn () => app(Shipments::class)->link($transfer, 'JNE7700112233', 'JNE', $admin, cod: false));
+        $this->inShop(fn () => app(Shipments::class)->link($cod, 'JNE7700112244', 'JNE', $admin, cod: true, codAmount: 310000));
+
+        $this->assertNotNull($this->inShop(fn () => $transfer->fresh()->paid_at));
+        $this->assertTrue($this->inShop(fn () => $transfer->activities()->where('type', 'payment_received')->where('body', 'like', '%(dari resi JNE7700112233 yang dihubungkan)')->exists()));
+        $this->assertNull($this->inShop(fn () => $cod->fresh()->paid_at), 'COD is paid to the courier, not by a transfer proof.');
+
+        // The link dialog says it before the button is pressed.
+        $other = $this->order('transfer', '6281234567892', ['payment_proof_at' => now()->subHour()]);
+        $this->actingInTenant($admin, $this->shop);
+        Livewire::test(EditLead::class, ['record' => $other->getRouteKey()])
+            ->mountAction('linkShipment')->fillForm(['payment' => 'cod'])
+            ->assertSchemaComponentHidden('proofNotice')
+            ->fillForm(['payment' => 'transfer'])
+            ->assertSchemaComponentVisible('proofNotice');
+        $this->assertStringContainsString('lead dicatat "Pembayaran diterima"', ShipmentActions::PROOF_NOTICE);
+    }
+
+    public function test_pembayaran_diterima_from_the_lead_list_and_perlu_ditindak(): void
+    {
+        $this->configure();
+        $fromList = $this->proofWaits();
+        $fromTasks = $this->order('transfer', '6281234567891', ['payment_proof_at' => now()->subMinutes(30)]);
+        $paid = $this->order('transfer', '6281234567892', ['paid_at' => now()]);
+        $this->actingInTenant($this->adminOf($this->shop), $this->shop);
+
+        Livewire::test(ListLeads::class)
+            ->assertActionVisible(TestAction::make('paymentReceived')->table($fromList))
+            ->assertActionHidden(TestAction::make('paymentReceived')->table($paid))
+            ->callAction(TestAction::make('paymentReceived')->table($fromList));
+        $this->assertNotNull($this->inShop(fn () => $fromList->fresh()->paid_at));
+
+        $row = collect($this->inShop(fn () => ShippingTasks::rows()))->firstWhere('key', 'payment_proof');
+        $this->assertSame(1, $row['count']);
+        $this->assertSame([$fromTasks->id], array_column($row['leads'], 'id'));
+
+        Livewire::test(ListShipments::class)
+            ->assertSee('Rina Kartika')
+            ->callAction(TestAction::make('confirmPayment')->arguments(['lead' => $fromTasks->id]));
+        $lead = $this->inShop(fn () => $fromTasks->fresh());
+        $this->assertNotNull($lead->paid_at);
+        $this->assertNull($lead->payment_proof_at);
+        $this->assertNull(collect($this->inShop(fn () => ShippingTasks::rows()))->firstWhere('key', 'payment_proof'));
     }
 }

@@ -42,6 +42,10 @@
 .jl-tasks li + li { border-top: 1px solid #f3f4f6; }
 .jl-task { display: flex; align-items: center; gap: .5rem; padding: .65rem .9rem; min-height: 2.75rem; font-size: .875rem; color: #374151; }
 .jl-task:hover { background: #fafafa; }
+.jl-task-leads { display: grid; padding: 0 .9rem .5rem 1.6rem; }
+.jl-task-leads li { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 2.5rem; font-size: .85rem; border-top: 1px dashed #f3f4f6; }
+.jl-task-lead { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #374151; }
+.jl-task-lead:hover { text-decoration: underline; }
 .jl-task-label { flex: 1; min-width: 0; }
 .jl-task-count { min-width: 1.75rem; padding: .05rem .5rem; border-radius: 9999px; text-align: center; font-weight: 700; font-size: .8rem; font-variant-numeric: tabular-nums; }
 .jl-tone-danger .jl-task-count { background: var(--jl-red); color: #fff; }

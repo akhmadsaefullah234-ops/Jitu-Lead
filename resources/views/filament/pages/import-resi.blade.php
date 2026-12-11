@@ -43,6 +43,7 @@
                     <label><input type="checkbox" wire:model="notify"> Kirim nomor resi ke pembeli sekarang</label>
                     <label><input type="checkbox" wire:model="closeDelivered"> Paket yang sudah diterima: pindahkan lead ke Selesai (tanpa pesan)</label>
                 </div>
+                <div style="color:#1e3a8a;font-size:.85rem;margin-bottom:.5rem">Lead transfer yang bukti transfernya masih menunggu dicek ikut dicatat "Pembayaran diterima" atas nama Anda saat resinya dihubungkan.</div>
                 @if ($everproNote)
                     <div style="color:#b45309;font-size:.85rem;margin-bottom:.5rem">⚠ {{ $everproNote }}</div>
                 @endif

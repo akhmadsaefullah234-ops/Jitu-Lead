@@ -6,6 +6,7 @@ use App\Actions\ReassignLead;
 use App\Enums\Interest;
 use App\Filament\Resources\Leads\Schemas\LeadForm;
 use App\Filament\Support\MobileDetails;
+use App\Filament\Support\PaymentReceivedAction;
 use App\Filament\Support\ShipmentActions;
 use App\Models\Lead;
 use App\Models\Property;
@@ -192,6 +193,8 @@ class LeadsTable
                 TrashedFilter::make(),
             ])
             ->recordActions([
+                // Prompt BC: a waiting transfer proof handled from the list (also Perlu ditindak), not only in the Inbox.
+                PaymentReceivedAction::forRecord(),
                 EditAction::make(),
                 Action::make('move')
                     ->label('Pindahkan')
