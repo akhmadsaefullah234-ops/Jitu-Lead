@@ -6,7 +6,6 @@
 /* ---- Pengiriman: summary cards, short tabs, Kendala pengiriman, Perlu ditindak ------------------------------ */
 .jl-ship { display: grid; gap: var(--jl-space); min-width: 0; }
 .jl-ship-main { display: grid; gap: .75rem; min-width: 0; }
-@media (min-width: 1280px) { .jl-ship.has-tasks { grid-template-columns: minmax(0, 1fr) 18rem; align-items: start; } }
 
 .jl-cards { display: flex; gap: .625rem; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 2px 6px; -webkit-overflow-scrolling: touch; }
 @media (min-width: 1024px) { .jl-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.25rem, 1fr)); overflow: visible; } }

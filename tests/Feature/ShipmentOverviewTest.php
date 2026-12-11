@@ -27,8 +27,8 @@ use Livewire\Livewire;
 use Tests\TestCase;
 
 /**
- * Pengiriman page refresh (Prompt BB): period picker, status cards and short tabs that filter the table, Kendala
- * pengiriman on Gagal antar, Perlu ditindak (page and Dasbor), downloads and the red menu number. Every count and
+ * Pengiriman page refresh (Prompt BB, Prompt BC): period picker, status cards (one parcel, one card) and short tabs
+ * that filter the table, the keterangan of Gagal antar, Perlu ditindak (Dasbor), downloads and the red menu number. Every count and
  * list follows the viewer's access and the agency.
  */
 class ShipmentOverviewTest extends TestCase
@@ -92,12 +92,13 @@ class ShipmentOverviewTest extends TestCase
         $counts = $page->instance()->counts();
         $this->assertSame('30d', $page->get('periode'));
         $this->assertSame(6, $counts['all'], 'The parcel from 45 days ago is outside "30 hari terakhir".');
-        $this->assertSame([1, 1, 1, 1, 1, 1], [$counts['unprinted'], $counts['printed'], $counts['pickup_failed'], $counts['out_for_delivery'], $counts['done'], $counts['returns']]);
+        $this->assertSame([1, 1, 1, 1, 1, 1], [$counts['unprinted'], $counts['printed'], $counts['pickup_failed'], $counts['out_for_delivery'], $counts['done'], $counts['returning']]);
         $this->assertSame([6, 5, 1], [$counts['all'], $counts['ongoing'], $counts['finished']]);
         $page->assertSee('Perlu resi / gagal buat resi')->assertSee('Diantar ke penerima')->assertSee('Berlangsung');
 
         $page->set('activeTab', 'pickup_failed')->assertCanSeeTableRecords([$pickup])->assertCanNotSeeTableRecords([$unprinted, $printed, $out]);
-        $page->set('activeTab', 'returns')->assertCanSeeTableRecords([$returning])->assertCanNotSeeTableRecords([$delivered]);
+        $page->set('activeTab', 'returning')->assertCanSeeTableRecords([$returning])->assertCanNotSeeTableRecords([$delivered]);
+        $page->assertDontSee('Total')->assertDontSee('Perlu ditindak');
         $page->set('activeTab', 'finished')->assertCanSeeTableRecords([$delivered])->assertCanNotSeeTableRecords([$returning]);
         $page->set('activeTab', 'all')->assertCanNotSeeTableRecords([$old])
             ->set('periode', 'all')->assertCanSeeTableRecords([$old, $unprinted]);
@@ -146,7 +147,8 @@ class ShipmentOverviewTest extends TestCase
         $noted = $this->parcel('Dicatat', ['status' => ShipmentStatus::DELIVERY_FAILED, 'events' => $events(1), 'cs_outcome' => 'redeliver']);
 
         $page = Livewire::test(ListShipments::class)->set('activeTab', 'delivery_failed')
-            ->assertSee('Butuh instruksi')->assertSee('Sudah ditindaklanjuti')->assertSee('Min. 2x percobaan antar');
+            ->assertSee('Belum dihubungi CS')->assertSee('Sudah dihubungi CS')->assertSee('Min. 2x percobaan antar')
+            ->assertDontSee('Butuh instruksi');
         $this->assertSame([2, 1], [$page->instance()->counts()['kendala.butuh'], $page->instance()->counts()['kendala.selesai']]);
 
         $page->set('kendala', 'butuh')->assertCanSeeTableRecords([$once, $twice])->assertCanNotSeeTableRecords([$noted]);
@@ -157,7 +159,7 @@ class ShipmentOverviewTest extends TestCase
         $page->set('activeTab', 'all');
         $this->assertNull($page->get('kendala'));
         $this->assertFalse($page->get('minTwoAttempts'));
-        Livewire::test(ListShipments::class)->set('activeTab', 'all')->assertDontSee('Butuh instruksi');
+        Livewire::test(ListShipments::class)->set('activeTab', 'all')->assertDontSee('Belum dihubungi CS');
     }
 
     public function test_perlu_ditindak_lists_waiting_work_hides_zero_rows_and_links_to_filtered_lists(): void
@@ -172,22 +174,24 @@ class ShipmentOverviewTest extends TestCase
         $this->inShop(fn () => Lead::query()->where('name', 'Retur')->update(['payment_proof_at' => now()]));
 
         $rows = collect($this->inShop(fn () => ShippingTasks::rows()))->keyBy('key');
-        $this->assertSame(['pickup_failed' => 1, 'delivery_failed' => 2, 'returning' => 1, 'unprinted' => 1, 'payment_proof' => 1], $rows->map->count->all());
+        $this->assertSame(['pickup_failed' => 1, 'delivery_failed' => 1, 'returning' => 1, 'unprinted' => 1, 'payment_proof' => 1], $rows->map->count->all(),
+            'Gagal antar holds only the failed delivery without a CS note; the returning parcel has its own card.');
         $this->assertStringContainsString('tab=pickup_failed', $rows['pickup_failed']['url']);
         $this->assertStringContainsString('periode=all', $rows['unprinted']['url'], 'Every date: the old unprinted label is not hidden by the period.');
         $this->assertStringContainsString('kendala=butuh', $rows['delivery_failed']['url']);
 
-        Livewire::test(ListShipments::class)->assertSee('Perlu ditindak')->assertSee('Retur dalam perjalanan ke gudang');
-        Livewire::test(ActionList::class)->assertSee('Gagal antar, belum ditindaklanjuti')->assertSee('Bukti transfer menunggu dicek');
+        Livewire::test(ListShipments::class)->assertDontSee('Perlu ditindak');
+        Livewire::test(ActionList::class)->assertSee('Perlu ditindak')->assertSee('Gagal antar, belum dihubungi CS')
+            ->assertSee('Retur dalam perjalanan')->assertSee('Bukti transfer menunggu dicek');
         $this->assertContains(ActionList::class, (new Dashboard)->getWidgets());
 
         $proof = $this->inShop(fn () => Lead::query()->where('name', 'Retur')->first());
         $other = $this->inShop(fn () => Lead::query()->where('name', 'Gagal Jemput')->first());
         Livewire::test(ListLeads::class)->filterTable('bukti')->assertCanSeeTableRecords([$proof])->assertCanNotSeeTableRecords([$other]);
 
-        // The menu number is red for problems nobody handled: the failed pickup, and the failed delivery and the
-        // returning parcel (both in the Gagal antar tab) without a CS note.
-        $this->assertSame('3', $this->inShop(fn () => ShipmentResource::getNavigationBadge()));
+        // The menu number is red for problems nobody handled, by the cards' definitions: the failed pickup and the
+        // failed delivery not contacted by CS (the returning parcel is in "Retur dalam perjalanan").
+        $this->assertSame('2', $this->inShop(fn () => ShipmentResource::getNavigationBadge()));
         $this->assertSame('danger', $this->inShop(fn () => ShipmentResource::getNavigationBadgeColor()));
     }
 
@@ -212,6 +216,95 @@ class ShipmentOverviewTest extends TestCase
         $page = Livewire::test(ListShipments::class)->set('activeTab', 'pickup_failed');
         $this->assertSame(2, $page->instance()->counts()['pickup_failed']);
         $page->assertCanNotSeeTableRecords([$foreign]);
+    }
+
+    /** One parcel of every kind the cards know, and a few odd ones, all in the period. @return array<string, Shipment> */
+    private function everyKind(): array
+    {
+        $noAwb = ['awb' => null, 'status' => null, 'label_path' => null];
+
+        return [
+            'pending' => $this->parcel('Pending', ['state' => Shipment::PENDING] + $noAwb),
+            'ordered_error' => $this->parcel('Ditolak', ['state' => Shipment::ORDERED, 'error' => 'Alamat tidak dikenal'] + $noAwb),
+            'failed' => $this->parcel('Gagal Resi', ['state' => Shipment::FAILED, 'error' => 'Gagal'] + $noAwb),
+            'failed_balance' => $this->parcel('Gagal Saldo', ['state' => Shipment::FAILED, 'balance_wait_at' => now()] + $noAwb),
+            'balance' => $this->parcel('Saldo', ['state' => Shipment::PENDING, 'balance_wait_at' => now(), 'error' => 'Saldo kurang'] + $noAwb),
+            'unprinted' => $this->parcel('Belum Cetak'),
+            'no_status' => $this->parcel('Tanpa Status', ['status' => null]),
+            'label_failed' => $this->parcel('Label Gagal', ['label_path' => null, 'label_failed_at' => now()]),
+            'printed' => $this->parcel('Sudah Cetak', ['printed_at' => now()]),
+            'manual' => $this->parcel('Manual', ['source' => Shipment::MANUAL, 'label_path' => null]),
+            'shipped_no_awb' => $this->parcel('Tanpa Resi', ['awb' => null]),
+            'pickup_failed' => $this->parcel('Gagal Jemput', ['status' => ShipmentStatus::PICKUP_FAILED, 'printed_at' => now()]),
+            'picked_up' => $this->parcel('Diambil', ['status' => ShipmentStatus::PICKED_UP]),
+            'in_transit' => $this->parcel('Jalan', ['status' => ShipmentStatus::IN_TRANSIT]),
+            'out' => $this->parcel('Diantar', ['status' => ShipmentStatus::OUT_FOR_DELIVERY]),
+            'delivery_failed' => $this->parcel('Gagal Antar', ['status' => ShipmentStatus::DELIVERY_FAILED]),
+            'delivery_failed_noted' => $this->parcel('Gagal Antar Dicatat', ['status' => ShipmentStatus::DELIVERY_FAILED, 'cs_outcome' => 'redeliver']),
+            'returning' => $this->parcel('Retur Jalan', ['status' => ShipmentStatus::RETURNING]),
+            'returned' => $this->parcel('Retur Kembali', ['status' => ShipmentStatus::RETURNED, 'final_at' => now()]),
+            'delivered' => $this->parcel('Terkirim', ['status' => ShipmentStatus::DELIVERED, 'final_at' => now()]),
+            'cancelled' => $this->parcel('Batal', ['state' => Shipment::CANCELLED, 'status' => null]),
+            'courier_cancelled' => $this->parcel('Batal Kurir', ['status' => ShipmentStatus::CANCELLED, 'final_at' => now()]),
+            'transit_final' => $this->parcel('Aneh', ['status' => ShipmentStatus::IN_TRANSIT, 'final_at' => now()]),
+        ];
+    }
+
+    public function test_the_status_cards_add_up_to_semua(): void
+    {
+        $parcels = $this->everyKind();
+        $counts = Livewire::test(ListShipments::class)->set('periode', 'all')->instance()->counts();
+        $cards = array_keys(ListShipments::CARDS + ListShipments::EXTRA_CARDS);
+
+        $this->assertSame(count($parcels), $counts['all']);
+        $this->assertSame($counts['all'], array_sum(array_map(fn ($key) => $counts[$key], $cards)), 'Every card together = the "Semua" tab.');
+        $this->assertEqualsCanonicalizing(array_merge(Shipment::CARD_TABS, ['action']), $cards, 'The cards are exactly the partition.');
+        $this->assertArrayNotHasKey('all', ListShipments::CARDS, 'No "Total" card: "Semua" is the tab.');
+    }
+
+    public function test_no_parcel_is_in_two_cards(): void
+    {
+        $parcels = $this->everyKind();
+        $cards = array_keys(ListShipments::CARDS + ListShipments::EXTRA_CARDS);
+        $cardOf = [];
+
+        foreach ($cards as $key) {
+            foreach ($this->inShop(fn () => Shipment::query()->tab($key)->pluck('id')->all()) as $id) {
+                $cardOf[$id][] = $key;
+            }
+        }
+
+        foreach ($parcels as $kind => $parcel) {
+            $this->assertCount(1, $cardOf[$parcel->id] ?? [], $kind.' is in '.implode(', ', $cardOf[$parcel->id] ?? ['no card']));
+        }
+
+        $expected = [
+            'pending' => 'needs_awb', 'ordered_error' => 'needs_awb', 'failed' => 'needs_awb', 'failed_balance' => 'needs_awb', 'balance' => 'balance',
+            'unprinted' => 'unprinted', 'no_status' => 'unprinted', 'label_failed' => 'action', 'printed' => 'printed', 'manual' => 'printed',
+            'shipped_no_awb' => 'action', 'pickup_failed' => 'pickup_failed', 'picked_up' => 'shipping', 'in_transit' => 'shipping',
+            'out' => 'out_for_delivery', 'delivery_failed' => 'delivery_failed', 'delivery_failed_noted' => 'delivery_failed',
+            'returning' => 'returning', 'returned' => 'returned', 'delivered' => 'done', 'cancelled' => 'cancelled',
+            'courier_cancelled' => 'cancelled', 'transit_final' => 'action',
+        ];
+        $this->assertSame($expected, array_map(fn (Shipment $p) => $cardOf[$p->id][0], $parcels));
+    }
+
+    public function test_extra_cards_show_only_when_filled_and_returns_in_transit_can_be_followed_up(): void
+    {
+        $returning = $this->parcel('Retur Jalan', ['status' => ShipmentStatus::RETURNING]);
+        $page = Livewire::test(ListShipments::class);
+        $labels = collect($page->instance()->overview()['cards'])->pluck('label');
+        $this->assertNotContains('Perlu tindakan', $labels, 'Perlu tindakan is hidden at 0.');
+        $this->assertNotContains('Dibatalkan', $labels);
+        $this->assertNotContains('Menunggu saldo', $labels);
+        $this->assertContains('Retur sudah kembali', $labels);
+
+        $this->parcel('Label Gagal', ['label_path' => null, 'label_failed_at' => now()]);
+        $this->assertContains('Perlu tindakan', collect(Livewire::test(ListShipments::class)->instance()->overview()['cards'])->pluck('label'));
+
+        Livewire::test(ListShipments::class)->set('activeTab', 'returning')
+            ->assertCanSeeTableRecords([$returning])->assertTableActionVisible('recordFollowUp', $returning)
+            ->assertSee('Catatan CS terakhir');
     }
 
     public function test_downloads_csv_of_the_table_and_the_courier_handover_sheet(): void

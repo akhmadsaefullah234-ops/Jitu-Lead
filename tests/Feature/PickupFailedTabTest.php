@@ -100,8 +100,10 @@ class PickupFailedTabTest extends TestCase
         $this->parcel($this->lead('Menunggu Jemput'));
 
         $this->assertSame([$unprinted->id, $printed->id], $this->ids('pickup_failed'));
-        $this->assertSame([$refused->id, $label->id], $this->ids('action'), 'Other problems stay in Perlu tindakan.');
-        $this->assertSame([$delivery->id, $returning->id], $this->ids('delivery_failed'), 'Failed deliveries have their own tab (Prompt V).');
+        $this->assertSame([$final->id, $label->id], $this->ids('action'), 'Problems without a card of their own stay in Perlu tindakan.');
+        $this->assertSame([$refused->id], $this->ids('needs_awb'), 'A refused resi is "Perlu resi / gagal buat resi" (Prompt BC).');
+        $this->assertSame([$delivery->id], $this->ids('delivery_failed'), 'Failed deliveries have their own tab (Prompt V).');
+        $this->assertSame([$returning->id], $this->ids('returning'), 'Returns in transit too (Prompt BC).');
         $this->assertNotContains($final->id, $this->ids('pickup_failed'));
         $this->assertNotContains($cancelled->id, $this->ids('pickup_failed'));
         $this->assertSame([], array_intersect($this->ids('pickup_failed'), $this->ids('printed')));

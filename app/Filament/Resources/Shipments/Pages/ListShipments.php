@@ -4,13 +4,11 @@ namespace App\Filament\Resources\Shipments\Pages;
 
 use App\Filament\Pages\BuyerHistoryPage;
 use App\Filament\Resources\Shipments\ShipmentResource;
-use App\Filament\Support\PaymentReceivedAction;
 use App\Models\LabelBatch;
 use App\Models\Shipment;
 use App\Shipping\Buyers\SafeSheet;
 use App\Shipping\Shipments\HandoverSheet;
 use App\Shipping\Shipments\LabelSheet;
-use App\Shipping\Shipments\ShippingTasks;
 use App\Support\CurrentTenant;
 use App\Support\Period;
 use Carbon\CarbonImmutable;
@@ -38,11 +36,11 @@ class ListShipments extends ListRecords
     protected static string $resource = ShipmentResource::class;
 
     /**
-     * Summary cards (Prompt BB): each a tab of Shipment::scopeTab, clicked to filter the table. Problem cards turn
-     * red when above 0. Only statuses the parcels really have; no new status.
+     * Status cards (Prompt BB, Prompt BC): each a tab of Shipment::scopeTab, clicked to filter the table. Every parcel
+     * is in exactly one card (Shipment::CARD_TABS + 'action'), so the cards add up to "Semua". Problem cards turn red
+     * when above 0. Only statuses the parcels really have; no new status.
      */
     public const CARDS = [
-        'all' => 'Total',
         'needs_awb' => 'Perlu resi / gagal buat resi',
         'unprinted' => 'Belum dicetak',
         'printed' => 'Menunggu dijemput',
@@ -50,30 +48,28 @@ class ListShipments extends ListRecords
         'shipping' => 'Sedang dikirim',
         'out_for_delivery' => 'Diantar ke penerima',
         'delivery_failed' => 'Gagal antar',
+        'returning' => 'Retur dalam perjalanan',
+        'returned' => 'Retur sudah kembali',
         'done' => 'Terkirim',
-        'returns' => 'Retur',
     ];
 
-    /** Cards shown only while they hold parcels (or are open): the older tabs keep working. */
+    /** Cards shown only while they hold parcels (or are open). */
     public const EXTRA_CARDS = [
         'balance' => 'Menunggu saldo',
         'action' => 'Perlu tindakan',
         'cancelled' => 'Dibatalkan',
-        'awaiting' => 'Menunggu resi',
-        'transit' => 'Dalam perjalanan',
-        'returning' => 'Retur ke gudang',
     ];
 
-    /** Extra cards shown whenever they hold parcels; the others (subsets of a card) only while open. */
-    public const EXTRA_WHEN_FILLED = ['balance', 'action', 'cancelled'];
+    /** Older tabs kept for saved links; no card. */
+    public const OLD_TABS = ['returns' => 'Retur'];
 
-    public const ALERT_CARDS = ['pickup_failed', 'delivery_failed', 'returns', 'action', 'returning'];
+    public const ALERT_CARDS = ['pickup_failed', 'delivery_failed', 'returning', 'action'];
 
     /** The short tabs under the cards. */
     public const GROUPS = ['all' => 'Semua', 'ongoing' => 'Berlangsung', 'finished' => 'Selesai'];
 
-    /** Kendala pengiriman (tab Gagal antar): "butuh" = no CS follow-up noted yet, "selesai" = noted. */
-    public const KENDALA = ['butuh' => 'Butuh instruksi', 'selesai' => 'Sudah ditindaklanjuti'];
+    /** Keterangan of the Gagal antar card: "butuh" = no CS follow-up noted yet, "selesai" = noted. */
+    public const KENDALA = ['butuh' => 'Belum dihubungi CS', 'selesai' => 'Sudah dihubungi CS'];
 
     /** Period of the cards and the table (App\Support\Period, by the resi date); 30 days unless chosen. */
     #[Url]
@@ -144,13 +140,13 @@ class ListShipments extends ListRecords
     {
         $tabs = [];
 
-        foreach (array_keys(Shipment::TABS + self::CARDS + self::EXTRA_CARDS + self::GROUPS) as $key) {
-            $label = Shipment::TABS[$key] ?? self::CARDS[$key] ?? self::EXTRA_CARDS[$key] ?? self::GROUPS[$key];
+        foreach (array_keys(Shipment::TABS + self::CARDS + self::EXTRA_CARDS + self::OLD_TABS + self::GROUPS) as $key) {
+            $label = self::CARDS[$key] ?? self::EXTRA_CARDS[$key] ?? Shipment::TABS[$key] ?? self::OLD_TABS[$key] ?? self::GROUPS[$key];
             $count = $this->counts()[$key] ?? 0;
             // The cards show these numbers; the tab keeps them too (and its colour) for anything that reads the tabs.
             // Unprinted: oldest first, the order they are printed in; failed pickups and deliveries: the oldest failure first; the others newest first.
             $tabs[$key] = Tab::make($label)->badge($count ?: null)->badgeColor(match ($key) {
-                'action', 'pickup_failed', 'delivery_failed', 'returns', 'returning' => 'danger', 'unprinted', 'balance' => 'warning', default => 'gray'
+                'action', 'pickup_failed', 'delivery_failed', 'returning' => 'danger', 'unprinted', 'balance' => 'warning', default => 'gray'
             })
                 ->modifyQueryUsing(fn (Builder $query) => match ($key) {
                     'pickup_failed' => $this->scoped($query->tab($key), $key)->oldestPickupFailure(),
@@ -214,7 +210,7 @@ class ListShipments extends ListRecords
     {
         $counts = $this->counts();
         $cards = collect(self::CARDS)->map(fn ($label, $key) => ['key' => $key, 'label' => $label])
-            ->merge(collect(self::EXTRA_CARDS)->filter(fn ($label, $key) => $this->activeTab === $key || ($counts[$key] > 0 && in_array($key, self::EXTRA_WHEN_FILLED, true)))
+            ->merge(collect(self::EXTRA_CARDS)->filter(fn ($label, $key) => $this->activeTab === $key || $counts[$key] > 0)
                 ->map(fn ($label, $key) => ['key' => $key, 'label' => $label]))
             ->map(fn (array $card) => $card + ['count' => $counts[$card['key']], 'alert' => in_array($card['key'], self::ALERT_CARDS, true) && $counts[$card['key']] > 0])
             ->values()->all();
@@ -223,17 +219,10 @@ class ListShipments extends ListRecords
             'cards' => $cards,
             'groups' => collect(self::GROUPS)->map(fn ($label, $key) => ['key' => $key, 'label' => $label, 'count' => $counts[$key]])->values()->all(),
             'active' => $this->activeTab,
-            'tasks' => ShippingTasks::rows(),
             'kendala' => $this->activeTab === 'delivery_failed' ? collect(self::KENDALA)->map(fn ($label, $key) => ['key' => $key, 'label' => $label, 'count' => $counts['kendala.'.$key]])->values()->all() : null,
             'kendalaActive' => $this->kendala,
             'minTwo' => $this->minTwoAttempts,
         ];
-    }
-
-    /** "Pembayaran diterima" on a waiting transfer proof in Perlu ditindak (Prompt BC). */
-    public function confirmPaymentAction(): Action
-    {
-        return PaymentReceivedAction::forList();
     }
 
     public function updatedActiveTab(): void
