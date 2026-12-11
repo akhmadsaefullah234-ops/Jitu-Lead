@@ -415,6 +415,47 @@ For the lead's own city, a cost already on the lead is kept (`Shipping::keptCost
 buyer already agreed to (`everpro`, `zone`) is kept when Everpro cannot price it now, so `RecordOrder` is not blocked.
 A different city or another courier asked is priced again.
 
+## Angka Pengiriman sesuai keadaan nyata (Prompt BC)
+
+**Percobaan resi gagal yang sudah tidak berarti.** Kiriman `failed` tanpa `order_id`, `provider_order_no` dan resi
+(syarat `Shipment::deletable()`, `Shipments::staleAttempt`) disingkirkan otomatis (soft delete, seperti tombol Hapus,
+dengan satu catatan di lead "Percobaan resi gagal … disingkirkan dari daftar otomatis: …") saat:
+
+- kiriman lain lead itu mendapat resi (dibuat ulang lewat Buat resi/resi otomatis, `Shipments::awbIssued`), atau resi
+  dihubungkan (`Shipments::link`, juga Impor resi);
+- lead pindah ke tahap kalah (Batal; hook `saved` di `Lead`).
+
+Kiriman yang punya order, nomor order Everpro, atau resi tidak pernah disentuh. Data lama tidak diubah lewat migrasi.
+
+**Bukti transfer menunggu dicek.** Bila **staf** membuat resi (Buat resi, Buat resi massal) atau menghubungkan resi
+(Hubungkan resi, Impor resi) untuk pesanan non-COD yang `payment_proof_at` terisi dan `paid_at` kosong, jalur tombol
+"Pembayaran diterima" dijalankan (`StageAutomation::paymentReceived`, syarat `canConfirmPayment` sama dengan tombolnya)
+dan activity mencatat "(dari pembuatan resi …)" / "(dari resi … yang dihubungkan)". Dialog Buat resi dan Hubungkan resi
+menyebutkan ini sebelum tombol ditekan; Buat resi massal dan Impor resi menulisnya di keterangan. Resi otomatis dan
+sistem (tanpa staf) tidak pernah menandai lunas. Tombol "Pembayaran diterima" juga ada di baris daftar lead dan di baris
+"Bukti transfer menunggu dicek" pada Perlu ditindak (5 bukti terlama, `PaymentReceivedAction`).
+
+**"Invalid sign key" dari Everpro.** Ongkir `/v2/rates` memberi `signed_key` per layanan; `/v2/orders` memeriksanya
+terhadap beberapa field order (pesannya menyebut user id, lokasi pengirim/penerima, dimensi, package type id, asuransi,
+"shipment pri…", lalu terpotong). Penyebab pasti untuk shipment 153, 182, 234 dan 308 **belum bisa dipastikan** dari
+kode saja. Yang terlihat di kode:
+
+- Pratinjau Buat resi mengirim `cod_price` = nilai barang + `leads.shipping_cost` (0 bila kosong), sedangkan order
+  mengirim `cod_price` = nilai barang + ongkir ditagih (bila `shipping_cost` kosong: ongkir setelah promo). Bila
+  `cod_price` termasuk field tanda tangan, lead COD tanpa ongkir tercatat akan selalu ditolak; apakah termasuk tidak
+  diketahui (pesan Everpro terpotong).
+- `signed_key` dipakai lagi tanpa diperbarui saat order dikirim belakangan: percobaan ulang karena Everpro sibuk
+  (30 detik s.d. 10 menit), menunggu saldo, dan Coba lagi. Masa berlakunya tidak didokumentasikan.
+- Lokasi pengirim dibaca dari Pengaturan saat order dibuat, bukan saat ongkir diambil.
+
+Perbaikan (`Shipments::place` → `freshRateAfterSignKey`): bila `/v2/orders` menolak dengan "Invalid sign key", kiriman
+belum punya order id, nomor Everpro, maupun resi, dan daftar order Everpro tidak memuat order pembeli itu sejak kiriman
+dibuat, layanan yang sama diambil ongkirnya lagi **dengan nilai yang persis sama dengan order** (termasuk `cod_price`),
+`signed_key` baru disimpan, dan order dikirim sekali lagi. Hanya sekali per kiriman (`request.sign_key_retry`); bila
+gagal lagi kiriman gagal seperti biasa. Hasilnya dicatat di lead dan sebagai warning `Everpro invalid sign key`
+(outcome, harga sebelum/sesudah, field ongkir yang berubah, umur ongkir dari `request.rated_at`) supaya penyebabnya bisa
+dipastikan dari kejadian berikutnya.
+
 ## Keamanan
 
 Kredensial dan token tidak pernah ditulis di kode, tes, atau log. Token Everpro disimpan terenkripsi di cache per agensi

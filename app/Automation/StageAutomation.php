@@ -171,12 +171,16 @@ class StageAutomation
         }
     }
 
-    /** The "Pembayaran diterima" button: an agent checked the transfer. */
-    public function paymentReceived(Lead $lead, User $actor): void
+    /**
+     * The "Pembayaran diterima" button: an agent checked the transfer. $via says where else a person confirmed it
+     * (Prompt BC: making or linking a resi for a transfer whose proof waited), kept in the activity.
+     */
+    public function paymentReceived(Lead $lead, User $actor, ?string $via = null): void
     {
-        DB::transaction(function () use ($lead, $actor) {
+        DB::transaction(function () use ($lead, $actor, $via) {
             $lead->forceFill(['paid_at' => now(), 'payment_proof_at' => null])->save();
-            $lead->activities()->create(['user_id' => $actor->getKey(), 'type' => 'payment_received', 'body' => 'Pembayaran dikonfirmasi diterima oleh '.$actor->name]);
+            $lead->activities()->create(['user_id' => $actor->getKey(), 'type' => 'payment_received', 'body' => 'Pembayaran dikonfirmasi diterima oleh '.$actor->name
+                .($via !== null ? ' (dari '.$via.')' : ''), 'meta' => $via !== null ? ['via' => $via] : null]);
 
             $target = $this->stages()->stage(RetailStages::SHIPPING);
 

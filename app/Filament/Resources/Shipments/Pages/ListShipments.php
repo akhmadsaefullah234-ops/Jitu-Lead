@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Shipments\Pages;
 
 use App\Filament\Pages\BuyerHistoryPage;
 use App\Filament\Resources\Shipments\ShipmentResource;
+use App\Filament\Support\PaymentReceivedAction;
 use App\Models\LabelBatch;
 use App\Models\Shipment;
 use App\Shipping\Buyers\SafeSheet;
@@ -227,6 +228,12 @@ class ListShipments extends ListRecords
             'kendalaActive' => $this->kendala,
             'minTwo' => $this->minTwoAttempts,
         ];
+    }
+
+    /** "Pembayaran diterima" on a waiting transfer proof in Perlu ditindak (Prompt BC). */
+    public function confirmPaymentAction(): Action
+    {
+        return PaymentReceivedAction::forList();
     }
 
     public function updatedActiveTab(): void

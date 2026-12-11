@@ -3,6 +3,7 @@
 namespace App\Filament\Support;
 
 use App\Automation\RetailStages;
+use App\Automation\StageAutomation;
 use App\Enums\Role;
 use App\Leads\AddressCheck;
 use App\Leads\ChatShippingDetails;
@@ -192,6 +193,24 @@ class ShipmentActions
         return array_values(array_unique($reasons));
     }
 
+    /**
+     * Prompt BC: said in the Buat resi / Hubungkan resi dialog before the button is pressed: a transfer whose proof
+     * waits is recorded "Pembayaran diterima" by the person making or linking the resi (Shipments::paymentCheckedByResi).
+     */
+    public static function proofWillBeConfirmed(?Lead $lead, ?string $payment): bool
+    {
+        return $lead !== null && Shipments::proofWaiting($lead, $payment) && app(StageAutomation::class)->canConfirmPayment($lead);
+    }
+
+    public const PROOF_NOTICE = 'Bukti transfer pembeli masih menunggu dicek. Dengan menekan tombol %s, Anda menyatakan transfer sudah masuk: '
+        .'lead dicatat "Pembayaran diterima" (sama seperti tombolnya), dengan catatan bahwa konfirmasinya dari pembuatan resi.';
+
+    private static function proofNotice(string $button): HtmlString
+    {
+        return new HtmlString('<span style="display:block;padding:.4rem .6rem;border-radius:.5rem;background:#dbeafe;color:#1e3a8a;font-size:.875rem">'
+            .e(sprintf(self::PROOF_NOTICE, '"'.$button.'"')).'</span>');
+    }
+
     /** The lead's way of paying is unknown or only read from the chat: the agent picks before booking. */
     private static function asksPayment(Lead $lead): bool
     {
@@ -300,6 +319,8 @@ class ShipmentActions
                     ->helperText(fn () => ($s = app(Shipments::class)->paymentSuggestion($lead())) !== null
                         ? 'Saran dari chat: '.(Shipments::PAYMENTS[$s] ?? $s).'. Pastikan dulu, lalu pilih.'
                         : 'Cara bayar lead ini belum diketahui. Pilih sesuai kesepakatan dengan pembeli.'),
+                Text::make(fn () => self::proofNotice('Buat resi'))
+                    ->visible(fn (Get $get) => self::proofWillBeConfirmed($lead(), Shipments::payment($lead(), $get('payment'))))->key('proofNotice'),
                 Checkbox::make('transfer_checked')->label('Saya sudah memastikan transfer pembeli masuk')
                     ->visible(fn (Get $get) => Shipments::unpaid($lead(), Shipments::payment($lead(), $get('payment'))))
                     ->helperText('⚠ Pembayaran transfer belum dikonfirmasi (belum ada bukti bayar atau tanda lunas di lead). Paket dikirim tanpa COD.')->live(),
@@ -592,6 +613,8 @@ class ShipmentActions
                 Checkbox::make('checked')->label('Saya sudah memeriksa perbedaan di atas')
                     ->visible(fn (Get $get) => $warnings($get) !== [])->accepted(fn (Get $get) => $warnings($get) !== [])
                     ->validationMessages(['accepted' => 'Periksa peringatan di atas, lalu centang.']),
+                Text::make(fn () => self::proofNotice('Hubungkan'))
+                    ->visible(fn (Get $get) => $get('payment') === 'transfer' && self::proofWillBeConfirmed($lead(), 'transfer'))->key('proofNotice')->columnSpanFull(),
                 Toggle::make('notify')->label('Kirim nomor resi ke pembeli sekarang')->default(false)
                     ->helperText('Biasanya CS sudah mengirim resi manual. Bila mati, pembeli tidak dikirimi pesan resi.'),
                 Toggle::make('close_delivered')->label('Bila paket sudah diterima, pindahkan lead ke Selesai')->default(true)
@@ -995,7 +1018,7 @@ class ShipmentActions
         return BulkAction::make('bulkCreateShipments')->label('Buat resi')->icon(Heroicon::OutlinedTruck)
             ->visible(fn () => self::available())
             ->requiresConfirmation()->modalHeading('Buat resi untuk lead terpilih?')
-            ->modalDescription('Hanya lead di tahap Dikemas & dikirim tanpa kiriman aktif. Kurir: pilihan pembeli, atau kurir bawaan. Lead yang datanya belum lengkap, cara bayarnya belum dipastikan, atau transfernya belum dikonfirmasi dilewati dan disebutkan.')
+            ->modalDescription('Hanya lead di tahap Dikemas & dikirim tanpa kiriman aktif. Kurir: pilihan pembeli, atau kurir bawaan. Lead yang datanya belum lengkap, cara bayarnya belum dipastikan, atau transfernya belum dikonfirmasi dilewati dan disebutkan. Lead transfer yang bukti transfernya masih menunggu dicek ikut dicatat "Pembayaran diterima" atas nama Anda.')
             ->action(function (Collection $records) {
                 $stage = (new RetailStages)->stage(RetailStages::SHIPPING);
                 $booked = 0;

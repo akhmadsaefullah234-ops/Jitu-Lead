@@ -15,6 +15,17 @@
                         <span class="jl-task-count">{{ number_format($task['count'], 0, ',', '.') }}</span>
                         <x-filament::icon icon="heroicon-m-chevron-right" class="h-4 w-4 jl-task-go" />
                     </a>
+                    {{-- Prompt BC: the oldest waiting proofs, each with "Pembayaran diterima" (the host's confirmPaymentAction). --}}
+                    @if (($task['leads'] ?? []) !== [] && method_exists($this, 'confirmPaymentAction'))
+                        <ul class="jl-task-leads">
+                            @foreach ($task['leads'] as $lead)
+                                <li wire:key="jl-proof-{{ $lead['id'] }}">
+                                    <a href="{{ $lead['url'] }}" wire:navigate class="jl-task-lead">{{ $lead['name'] }}</a>
+                                    {{ ($this->confirmPaymentAction)(['lead' => $lead['id']]) }}
+                                </li>
+                            @endforeach
+                        </ul>
+                    @endif
                 </li>
             @endforeach
         </ul>
