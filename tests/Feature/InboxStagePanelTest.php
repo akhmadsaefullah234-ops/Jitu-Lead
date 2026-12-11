@@ -55,6 +55,18 @@ class InboxStagePanelTest extends TestCase
         $this->assertStringContainsString('x-on:keydown.window', $html);
     }
 
+    public function test_the_quick_row_by_the_reply_box_opens_the_same_stage_panel_and_keeps_aksi_lain(): void
+    {
+        $tenant = $this->makeTenant();
+        $lead = $this->makeLead($tenant, ['name' => 'Bu Sari']);
+        $html = $this->chat($tenant, $lead, $this->adminOf($tenant))->html();
+
+        $this->assertStringContainsString('class="wa-quick" aria-label="Aksi cepat"', $html);
+        $this->assertStringContainsString("\$dispatch('jl-stage-open')", $html, 'Tahap opens the chip panel, the one way to move a lead here');
+        $this->assertStringContainsString('x-on:jl-stage-open.window="open = true"', $html);
+        $this->assertStringContainsString('label="Aksi lain"', file_get_contents(resource_path('views/filament/pages/inbox.blade.php')));
+    }
+
     public function test_a_pick_moves_the_lead_like_the_pipeline_and_keeps_the_chat_and_draft(): void
     {
         $tenant = $this->makeTenant();

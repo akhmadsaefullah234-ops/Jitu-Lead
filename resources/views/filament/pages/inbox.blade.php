@@ -160,6 +160,13 @@
         .wa-msgs > :first-child { margin-top: auto; }
         .ai-draft { flex: none; max-height: 22vh; overflow-y: auto; }
         .ai-draft-body { white-space: pre-wrap; margin: .35rem 0; }
+        .wa-quick { display: flex; gap: .35rem; margin: 0 0 .45rem; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+        .wa-quick::-webkit-scrollbar { display: none; }
+        .wa-quick > * { flex: none; }
+        .wa-quick .fi-btn, .wa-quick-stage { min-height: 2rem; padding: .25rem .65rem; border-radius: 9999px; font-size: .8125rem; box-shadow: inset 0 0 0 1px var(--gray-300); background: #fff; }
+        .wa-quick-stage { display: inline-flex; align-items: center; gap: .3rem; font-weight: 600; color: var(--gray-700); }
+        .wa-quick-stage:hover { background: var(--gray-50); }
+        .wa-quick:not(:has(button, a)) { display: none; }
         .wa-compose-row { display: flex; align-items: flex-start; gap: .35rem; min-width: 0; }
         /* Level with the top of the text: a long message (e.g. an AI suggestion) never pushes them out of sight. */
         .wa-compose-row > .wa-compose-btn { flex: none; margin-top: .1rem; }
@@ -255,7 +262,7 @@
                                         if (this.open && /^[1-9]$/.test(e.key)) { e.preventDefault(); this.$refs.list.querySelector('[data-n=\'' + e.key + '\']')?.click() }
                                     },
                                     pick(lead, stage, part) { this.open = false; this.$wire.moveLead(lead, stage, part) },
-                                }" x-on:keydown.window="key($event)" x-on:click.outside="open = false">
+                                }" x-on:keydown.window="key($event)" x-on:click.outside="open = false" x-on:jl-stage-open.window="open = true">
                                 <button type="button" class="wa-chip wa-chip-btn" x-ref="chip" x-on:click="open = ! open" aria-haspopup="true" x-bind:aria-expanded="open ? 'true' : 'false'" aria-controls="wa-stage-pop" title="Tahap: {{ $lead->stage->name }}. Klik untuk pindah tahap (T)">
                                     <span class="wa-chip-t">{{ $lead->stage->name }}</span>
                                     <x-filament::icon icon="heroicon-m-chevron-down" class="wa-chip-chev" />
@@ -438,6 +445,18 @@
                     @endif
                 @endif
                 <div class="wa-compose">
+                    {{-- Quick actions (Prompt BB): the ones used most, as small buttons by the reply box. The same actions as
+                         "Aksi lain" (that menu stays); each shows only where it already would. --}}
+                    <div class="wa-quick" aria-label="Aksi cepat">
+                        @if ($lead?->stage && $stageChoices)
+                            <button type="button" class="wa-quick-stage" x-data x-on:click="setTimeout(() => $dispatch('jl-stage-open'))" title="Pindah tahap (T)">
+                                <x-filament::icon icon="heroicon-m-arrows-right-left" class="h-4 w-4" /> Tahap
+                            </button>
+                        @endif
+                        @foreach ([$this->shippingQuoteAction, $this->trackShipmentAction, $this->createShipmentAction] as $quick)
+                            @if ($quick->isVisible()){{ $quick }}@endif
+                        @endforeach
+                    </div>
                     @if ($decision->isPaid())
                         {{ $this->sendPaidTemplateAction }}
                     @elseif ($decision->canSend())
