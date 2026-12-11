@@ -30,8 +30,42 @@
         .wa-chip-prod .fi-badge-label-ctn, .wa-chip-prod .fi-badge-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .wa-more { flex: none; }
         .wa-name { min-width: 5.5rem; }
-        @media (max-width: 420px) { .wa-chip, .wa-chip-prod { max-width: 4.5rem; } .wa-chip-prod .fi-badge { padding-inline: .4rem; } .wa-chip-prod .fi-badge .fi-icon { display: none; } }
-        @media (min-width: 1024px) { .wa-chip, .wa-chip-prod { max-width: 14rem; } }
+        /* The stage chip as a button, and its panel: a popover under it on wide screens, a bottom sheet on phones. */
+        .wa-stage { position: relative; flex: 0 1 auto; min-width: 0; max-width: 7rem; display: flex; }
+        .wa-stage .wa-chip { max-width: 100%; }
+        .wa-chip-btn { display: inline-flex; align-items: center; gap: .15rem; min-height: 1.75rem; cursor: pointer; border: 1px solid transparent; }
+        .wa-chip-btn:hover, .wa-chip-btn[aria-expanded="true"] { border-color: var(--gray-300); background: var(--gray-200); }
+        .wa-chip-btn:focus-visible { outline: 2px solid var(--primary-600); outline-offset: 1px; }
+        .wa-chip-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .wa-chip-chev { flex: none; width: .9rem; height: .9rem; color: var(--gray-500); transition: transform .15s; }
+        .wa-chip-btn[aria-expanded="true"] .wa-chip-chev { transform: rotate(180deg); }
+        .wa-stage-back { display: none; }
+        .wa-stage-pop { position: absolute; top: calc(100% + .35rem); right: 0; z-index: 40; width: 16rem; max-height: min(24rem, 60vh); overflow-y: auto; padding: .3rem; background: white; border: 1px solid var(--gray-200); border-radius: .65rem; box-shadow: 0 10px 25px -5px rgb(0 0 0 / .15), 0 4px 8px -4px rgb(0 0 0 / .1); }
+        .wa-stage-h { display: flex; justify-content: space-between; align-items: center; padding: .35rem .5rem .4rem; font-size: .75rem; font-weight: 600; color: var(--gray-500); }
+        .wa-stage-k { font-weight: 500; color: var(--gray-400); }
+        .wa-stage-opt { display: flex; align-items: center; gap: .55rem; width: 100%; min-height: 2.5rem; padding: .35rem .5rem; border-radius: .45rem; text-align: left; font-size: .875rem; color: var(--gray-800); }
+        .wa-stage-opt:hover:not([disabled]), .wa-stage-opt:focus-visible { background: var(--gray-100); outline: none; }
+        .wa-stage-opt[aria-current="true"] { background: var(--primary-50); color: var(--primary-700); font-weight: 600; cursor: default; }
+        .wa-stage-n { flex: none; width: 1.25rem; height: 1.25rem; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--gray-300); border-radius: .3rem; font-size: .7rem; color: var(--gray-500); }
+        .wa-stage-n:empty { border-color: transparent; }
+        .wa-stage-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+        .wa-stage-now { flex: none; font-size: .7rem; font-weight: 600; color: var(--primary-700); }
+        .dark .wa-stage-pop { background: var(--gray-900); border-color: var(--gray-700); }
+        .dark .wa-stage-opt { color: var(--gray-100); }
+        .dark .wa-stage-opt:hover:not([disabled]) { background: var(--gray-800); }
+        .dark .wa-stage-opt[aria-current="true"] { background: var(--gray-800); color: var(--primary-300); }
+        .dark .wa-chip-btn:hover, .dark .wa-chip-btn[aria-expanded="true"] { background: var(--gray-700); border-color: var(--gray-600); }
+        @media (max-width: 800px) {
+            .wa-stage-back { display: block; position: fixed; inset: 0; z-index: 60; background: rgb(0 0 0 / .4); }
+            .wa-stage-pop { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 61; width: auto; max-height: 75vh; max-height: 75dvh; border-radius: 1rem 1rem 0 0; padding: .5rem .5rem calc(.75rem + env(safe-area-inset-bottom)); }
+            .wa-stage-h { padding: .4rem .6rem .6rem; font-size: .875rem; color: var(--gray-700); }
+            .wa-stage-h::before { content: ""; position: absolute; top: .35rem; left: 50%; width: 2.5rem; height: .25rem; margin-left: -1.25rem; border-radius: 9999px; background: var(--gray-300); }
+            .wa-stage-pop .wa-stage-h { padding-top: .9rem; }
+            .wa-stage-k, .wa-stage-n { display: none; }
+            .wa-stage-opt { min-height: 3rem; font-size: .95rem; padding-inline: .75rem; }
+        }
+        @media (max-width: 420px) { .wa-chip, .wa-chip-prod { max-width: 4.5rem; } .wa-stage { max-width: 5.25rem; } .wa-chip-prod .fi-badge { padding-inline: .4rem; } .wa-chip-prod .fi-badge .fi-icon { display: none; } }
+        @media (min-width: 1024px) { .wa-chip, .wa-chip-prod, .wa-stage { max-width: 14rem; } }
         .wa-details { padding: .3rem 0 .15rem; font-size: .75rem; color: var(--gray-500); line-height: 1.5; overflow-wrap: anywhere; }
         .wa-details a { text-decoration: underline; }
         /* What the route means for this message: a quiet line, or a warning that opens to the full explanation. */
@@ -206,7 +240,40 @@
                         @if ($lead->payment_proof_at && ! $lead->paid_at)<span class="wa-dot" title="Bukti transfer masuk, perlu dicek"></span>@endif
                             <x-filament::icon icon="heroicon-m-chevron-down" class="chev" />
                         </button>
-                        @if ($lead->stage)<span class="wa-chip" title="Tahap: {{ $lead->stage->name }}">{{ $lead->stage->name }}</span>@endif
+                        @if ($lead->stage && $stageChoices)
+                            {{-- Stage panel (Prompt BB): closed until the chip is pressed (or T on a keyboard); a popover on wide
+                                 screens, a bottom sheet on phones. A pick runs the Pipeline's own moveLead, dialog and rules included. --}}
+                            <div class="wa-stage" wire:key="stage-{{ $lead->id }}" x-data="{
+                                    open: false,
+                                    typing(e) { const t = e.target; return t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) },
+                                    modal() { return !! document.querySelector('.fi-modal.fi-modal-open') },
+                                    key(e) {
+                                        if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+                                        if (this.open && e.key === 'Escape') { e.preventDefault(); this.open = false; this.$refs.chip.focus(); return }
+                                        if (this.typing(e) || this.modal()) return;
+                                        if (! this.open && (e.key === 't' || e.key === 'T')) { e.preventDefault(); this.open = true; return }
+                                        if (this.open && /^[1-9]$/.test(e.key)) { e.preventDefault(); this.$refs.list.querySelector('[data-n=\'' + e.key + '\']')?.click() }
+                                    },
+                                    pick(lead, stage, part) { this.open = false; this.$wire.moveLead(lead, stage, part) },
+                                }" x-on:keydown.window="key($event)" x-on:click.outside="open = false">
+                                <button type="button" class="wa-chip wa-chip-btn" x-ref="chip" x-on:click="open = ! open" aria-haspopup="true" x-bind:aria-expanded="open ? 'true' : 'false'" aria-controls="wa-stage-pop" title="Tahap: {{ $lead->stage->name }}. Klik untuk pindah tahap (T)">
+                                    <span class="wa-chip-t">{{ $lead->stage->name }}</span>
+                                    <x-filament::icon icon="heroicon-m-chevron-down" class="wa-chip-chev" />
+                                </button>
+                                <div class="wa-stage-back" x-show="open" x-cloak x-on:click="open = false" aria-hidden="true"></div>
+                                <div class="wa-stage-pop" id="wa-stage-pop" x-show="open" x-cloak role="menu" aria-label="Pindah tahap" x-ref="list">
+                                    <div class="wa-stage-h">Pindah tahap <span class="wa-stage-k">T · 1–9</span></div>
+                                    @foreach ($stageChoices as $choice)
+                                        <button type="button" role="menuitem" class="wa-stage-opt" data-n="{{ $loop->iteration <= 9 ? $loop->iteration : '' }}" @if ($choice['current']) aria-current="true" disabled @endif
+                                            x-on:click="pick({{ $lead->id }}, {{ $choice['stage'] }}, @js($choice['part']))">
+                                            <span class="wa-stage-n">{{ $loop->iteration <= 9 ? $loop->iteration : '' }}</span>
+                                            <span class="wa-stage-name">{{ $choice['name'] }}</span>
+                                            @if ($choice['current'])<span class="wa-stage-now">Saat ini</span>@endif
+                                        </button>
+                                    @endforeach
+                                </div>
+                            </div>
+                        @elseif ($lead->stage)<span class="wa-chip" title="Tahap: {{ $lead->stage->name }}">{{ $lead->stage->name }}</span>@endif
                         @if ($lead->auto_shipment_state === \App\Shipping\Shipments\AutoShipments::SCHEDULED)<span class="wa-print">{{ $this->cancelAutoShipmentAction }}</span>@endif
                         <span class="wa-chip-prod">{{ $this->productAction }}</span>
                         <span class="wa-more">
@@ -239,7 +306,10 @@
                         @endif
                     </div>
                 </div>
-                <div class="wa-msgs" x-data x-init="$el.scrollTop = $el.scrollHeight" x-on:livewire:updated.window="$el.scrollTop = $el.scrollHeight">
+                {{-- Down to the newest message when one arrives or another chat opens; any other refresh (a stage move, the poll)
+                     keeps the reader where they are. --}}
+                <div class="wa-msgs" x-data="{ last: null, mark() { return $el.lastElementChild?.getAttribute('wire:key') } }" x-init="last = mark(); $el.scrollTop = $el.scrollHeight"
+                    x-on:livewire:updated.window="$nextTick(() => { const k = mark(); if (k !== last) { last = k; $el.scrollTop = $el.scrollHeight } })">
                     @php($reviewsOn = \App\Reviews\ReviewSettings::enabled())
                     @forelse ($conversation->messages as $m)
                         @php($reactions = array_filter((array) $m->reactions, fn ($e) => is_string($e) && $e !== ''))

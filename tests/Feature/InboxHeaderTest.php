@@ -73,7 +73,7 @@ class InboxHeaderTest extends TestCase
         $this->assertMatchesRegularExpression('/class="wa-more">.*Pembayaran diterima.*Nomor resi.*Buka lead/s', $head, 'the shop actions are inside the ⋯ menu');
         $this->assertStringNotContainsString('fi-btn', preg_replace('/class="wa-more">.*/s', '', $head), 'no big buttons left in the header row');
         $this->assertStringContainsString('CAPRA Pro Raket Badminton 3U', $head);
-        $this->assertStringContainsString('class="wa-chip"', $head);
+        $this->assertStringContainsString('class="wa-chip wa-chip-btn"', $head, 'the stage chip is the button of the stage panel (Prompt BB)');
         $this->assertMatchesRegularExpression('/id="wa-details" x-show="open" x-cloak>.*\+6281234560001.*Dari iklan:.*Promo raket.*Bukti transfer masuk/s', $head);
         $this->assertStringContainsString('localStorage', $head);
 
