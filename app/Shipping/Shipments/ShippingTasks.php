@@ -10,8 +10,9 @@ use App\Models\Lead;
 use App\Support\Period;
 
 /**
- * "Perlu ditindak" (Pengiriman page and Dasbor, Prompt BB): what waits for someone, with how many, each row a link
- * to the list already filtered. Every date counts (no period), rows of 0 are left out. Counts follow the viewer's
+ * "Perlu ditindak" (Dasbor, Prompt BB; no longer on the Pengiriman page since Prompt BC): what waits for someone, with how many, each row a link
+ * to the list already filtered. Each count is a status card of the Pengiriman page (Shipment::scopeTab), so the
+ * numbers match the cards when the period there is "Semua tanggal". Every date counts (no period), rows of 0 are left out. Counts follow the viewer's
  * access: ShipmentResource and LeadResource limit an agent to their own leads.
  */
 final class ShippingTasks
@@ -32,12 +33,14 @@ final class ShippingTasks
 
             $rows[] = ['key' => 'pickup_failed', 'label' => 'Gagal dijemput', 'count' => $parcels('pickup_failed')->count(),
                 'url' => $link(['tab' => 'pickup_failed']), 'tone' => 'danger'];
-            $rows[] = ['key' => 'delivery_failed', 'label' => 'Gagal antar, belum ditindaklanjuti', 'count' => $parcels('delivery_failed')->whereNull('cs_outcome')->count(),
+            $rows[] = ['key' => 'delivery_failed', 'label' => 'Gagal antar, belum dihubungi CS', 'count' => $parcels('delivery_failed')->whereNull('cs_outcome')->count(),
                 'url' => $link(['tab' => 'delivery_failed', 'kendala' => 'butuh']), 'tone' => 'danger'];
-            $rows[] = ['key' => 'returning', 'label' => 'Retur dalam perjalanan ke gudang', 'count' => $parcels('returning')->count(),
+            $rows[] = ['key' => 'returning', 'label' => 'Retur dalam perjalanan', 'count' => $parcels('returning')->count(),
                 'url' => $link(['tab' => 'returning']), 'tone' => 'warning'];
             $rows[] = ['key' => 'unprinted', 'label' => 'Label belum dicetak', 'count' => $parcels('unprinted')->count(),
                 'url' => $link(['tab' => 'unprinted']), 'tone' => 'warning'];
+            $rows[] = ['key' => 'action', 'label' => 'Perlu tindakan', 'count' => $parcels('action')->count(),
+                'url' => $link(['tab' => 'action']), 'tone' => 'danger'];
         }
 
         $proofs = fn () => LeadResource::getEloquentQuery()->whereNotNull('payment_proof_at')->whereNull('paid_at');
@@ -52,7 +55,10 @@ final class ShippingTasks
         return array_values(array_filter($rows, fn (array $row) => $row['count'] > 0));
     }
 
-    /** The red number of the Pengiriman menu: parcels with a problem nobody has handled yet. */
+    /**
+     * The red number of the Pengiriman menu: the "Gagal dijemput" card plus the "Gagal antar" parcels CS has not
+     * contacted yet ("Belum dihubungi CS"), the same definitions as the cards.
+     */
     public static function problems(): int
     {
         return ShipmentResource::getEloquentQuery()->tab('pickup_failed')->count()

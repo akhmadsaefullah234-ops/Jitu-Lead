@@ -1386,7 +1386,7 @@ class EverproShippingTest extends TestCase
         ];
         $this->actingInTenant($this->adminOf($this->shop), $this->shop);
 
-        Livewire::test(ListShipments::class)->set('activeTab', 'action')->callTableAction('retry', $shipment)->assertNotified('Resi 001798295816 terbit.');
+        Livewire::test(ListShipments::class)->set('activeTab', 'needs_awb')->callTableAction('retry', $shipment)->assertNotified('Resi 001798295816 terbit.');
 
         $shipment = $shipment->fresh();
         $this->assertSame([Shipment::SHIPPED, '001798295816', 'TRD2026110602264', null], [$shipment->state, $shipment->awb, $shipment->provider_order_no, $shipment->error]);
@@ -1415,7 +1415,7 @@ class EverproShippingTest extends TestCase
         $this->remoteOrders = [self::trdOrder()];
         $this->actingInTenant($this->adminOf($this->shop), $this->shop);
 
-        Livewire::test(ListShipments::class)->set('activeTab', 'action')->callTableAction('retry', $shipment)->assertNotified('Resi 001798295816 terbit.');
+        Livewire::test(ListShipments::class)->set('activeTab', 'needs_awb')->callTableAction('retry', $shipment)->assertNotified('Resi 001798295816 terbit.');
 
         $this->assertSame([], $this->callsTo('/shipment/v2/orders'), 'Found in Everpro\'s list: not booked again.');
         $this->assertSame([Shipment::SHIPPED, 'TRD2026110602264'], [$shipment->fresh()->state, $shipment->fresh()->provider_order_no]);
@@ -1487,7 +1487,7 @@ class EverproShippingTest extends TestCase
         $this->assertSame($calls, count($this->calls), 'Left alone.');
 
         $this->actingInTenant($this->adminOf($this->shop), $this->shop);
-        Livewire::test(ListShipments::class)->set('activeTab', 'action')
+        Livewire::test(ListShipments::class)->set('activeTab', 'needs_awb')
             ->callTableAction('retry', $shipment, data: ['order' => 'TRD2026110500002'])->assertNotified('Resi 001700000002 terbit.');
 
         $shipment = $shipment->fresh();
@@ -1904,7 +1904,7 @@ class EverproShippingTest extends TestCase
         $this->assertTrue($admin->notifications()->where('data->title', 'Resi gagal dibuat: Rina Kartika')->exists());
 
         $this->actingInTenant($admin, $this->shop);
-        Livewire::test(ListShipments::class)->set('activeTab', 'action')->assertCanSeeTableRecords([$this->shipment()]);
+        Livewire::test(ListShipments::class)->set('activeTab', 'needs_awb')->assertCanSeeTableRecords([$this->shipment()]);
     }
 
     public function test_the_morning_summary_and_the_daily_report_count_the_automatic_resi(): void
@@ -2446,9 +2446,9 @@ class EverproShippingTest extends TestCase
         $failed = $this->shipment();
         $this->assertSame([Shipment::FAILED, 144000], [$failed->state, $failed->cod_amount]);
 
-        // From the lead and from the Pengiriman menu ("Perlu tindakan")
+        // From the lead and from the Pengiriman menu ("Perlu resi / gagal buat resi")
         Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->assertActionVisible('retryShipment');
-        Livewire::test(ListShipments::class)->set('activeTab', 'action')->assertTableActionVisible('retry', $failed);
+        Livewire::test(ListShipments::class)->set('activeTab', 'needs_awb')->assertTableActionVisible('retry', $failed);
 
         $this->orderError = null;
         Livewire::test(EditLead::class, ['record' => $lead->getRouteKey()])->callAction('retryShipment')->assertNotified('Resi JNE0001234 terbit.');
@@ -2506,7 +2506,7 @@ class EverproShippingTest extends TestCase
         $shipment = $this->shipment();
         $this->assertSame(Shipment::ORDERED, $shipment->state);
         $this->assertStringContainsString('Nomor resi belum terbit setelah 30 menit', $shipment->error);
-        $this->assertSame([$shipment->id], $this->inShop(fn () => Shipment::query()->tab('action')->pluck('id')->all()));
+        $this->assertSame([$shipment->id], $this->inShop(fn () => Shipment::query()->tab('needs_awb')->pluck('id')->all()));
         $this->assertTrue($shipment->retryable());
     }
 
@@ -2522,11 +2522,11 @@ class EverproShippingTest extends TestCase
         $shipment = $this->book($lead);
         $this->assertSame(Shipment::ORDERED, $shipment->state);
         $this->assertNotNull($shipment->error);
-        $this->assertSame([$shipment->id], $this->inShop(fn () => Shipment::query()->tab('action')->pluck('id')->all()));
+        $this->assertSame([$shipment->id], $this->inShop(fn () => Shipment::query()->tab('needs_awb')->pluck('id')->all()));
 
         $this->generateError = null;
         $this->noAwb = false;
-        Livewire::test(ListShipments::class)->set('activeTab', 'action')->callTableAction('retry', $shipment)->assertNotified('Resi JNE0001234 terbit.');
+        Livewire::test(ListShipments::class)->set('activeTab', 'needs_awb')->callTableAction('retry', $shipment)->assertNotified('Resi JNE0001234 terbit.');
 
         $this->assertCount(1, $this->callsTo('/shipment/v2/orders'), 'No second order at Everpro.');
         $this->assertSame([Shipment::SHIPPED, 'JNE0001234'], [$this->shipment()->state, $this->shipment()->awb]);

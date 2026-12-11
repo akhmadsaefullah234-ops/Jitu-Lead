@@ -99,7 +99,7 @@ class ShipmentResource extends Resource
 
     public static function getNavigationBadgeTooltip(): ?string
     {
-        return ShippingTasks::problems() > 0 ? 'Gagal dijemput atau gagal antar yang belum ditindaklanjuti' : 'Resi belum dicetak';
+        return ShippingTasks::problems() > 0 ? 'Gagal dijemput, dan gagal antar yang belum dihubungi CS' : 'Label belum dicetak';
     }
 
     public static function getNavigationBadgeColor(): ?string
@@ -349,7 +349,8 @@ class ShipmentResource extends Resource
             ])
             ->emptyStateHeading(fn ($livewire) => match (true) {
                 self::onPickupFailedTab($livewire) => 'Tidak ada paket yang gagal dijemput.',
-                self::onDeliveryFailedTab($livewire) => 'Tidak ada paket yang gagal dikirim.',
+                ($livewire->activeTab ?? null) === 'returning' => 'Tidak ada retur dalam perjalanan.',
+                self::onDeliveryFailedTab($livewire) => 'Tidak ada paket yang gagal diantar.',
                 default => 'Tidak ada kiriman di sini',
             })
             ->paginated([25, 50, 100]);
@@ -463,9 +464,13 @@ class ShipmentResource extends Resource
         return ($livewire->activeTab ?? null) === 'pickup_failed';
     }
 
+    /**
+     * The "Gagal antar" card, and "Retur dalam perjalanan" (Prompt BC): both show the phone, the courier's reason and
+     * the CS follow-up, so a return in transit can still be followed up (Catat tindak lanjut).
+     */
     public static function onDeliveryFailedTab(mixed $livewire): bool
     {
-        return ($livewire->activeTab ?? null) === 'delivery_failed';
+        return in_array($livewire->activeTab ?? null, ['delivery_failed', 'returning'], true);
     }
 
     /** The modal body of "Salin data untuk kurir". */

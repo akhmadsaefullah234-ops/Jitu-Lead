@@ -1,6 +1,7 @@
-{{-- Pengiriman (Prompt BB): status cards that filter the table, short tabs, Kendala pengiriman, Perlu ditindak.
-     Every card and tab sets the page's activeTab, so the older tab rules (columns, actions, sort) keep working. --}}
-<div class="jl-ship {{ count($tasks) ? 'has-tasks' : '' }}">
+{{-- Pengiriman (Prompt BB, Prompt BC): status cards that filter the table (one parcel, one card), short tabs, and the
+     two keterangan of Gagal antar. Every card and tab sets the page's activeTab, so the older tab rules (columns,
+     actions, sort) keep working. "Perlu ditindak" lives on the Dasbor only. --}}
+<div class="jl-ship">
     <div class="jl-ship-main">
         <div class="jl-cards" role="list" aria-label="Ringkasan status kiriman"
             x-data x-init="$nextTick(() => { const a = $el.querySelector('.is-active'); if (a && $el.scrollWidth > $el.clientWidth) $el.scrollLeft = a.offsetLeft - 8 })">
@@ -24,7 +25,7 @@
         </div>
 
         @if ($kendala)
-            <div class="jl-kendala" aria-label="Kendala pengiriman">
+            <div class="jl-kendala" aria-label="Keterangan gagal antar">
                 @foreach ($kendala as $k)
                     <button type="button" wire:click="$set('kendala', @js($kendalaActive === $k['key'] ? null : $k['key']))"
                         @class(['jl-kendala-card', 'is-active' => $kendalaActive === $k['key'], 'is-alert' => $k['key'] === 'butuh' && $k['count'] > 0])>
@@ -39,8 +40,4 @@
             </div>
         @endif
     </div>
-
-    @if (count($tasks))
-        @include('filament.shipments.tasks', ['tasks' => $tasks])
-    @endif
 </div>

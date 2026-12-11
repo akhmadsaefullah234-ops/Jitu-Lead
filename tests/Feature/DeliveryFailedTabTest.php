@@ -110,8 +110,13 @@ class DeliveryFailedTabTest extends TestCase
         $pickup = $this->parcel($this->lead('Gagal Jemput'), ['status' => ShipmentStatus::PICKUP_FAILED]);
         $delivered = $this->parcel($this->lead('Diterima'), ['status' => ShipmentStatus::DELIVERED, 'final_at' => now()]);
 
-        $this->assertSame([$failed->id, $returning->id], $this->ids('delivery_failed'));
-        $this->assertSame([$returned->id, $finalFailed->id, $refused->id], $this->ids('action'), 'No parcel is counted in both tabs.');
+        // Prompt BC: a return in transit has its own card (Retur dalam perjalanan), a return back home too, and a
+        // refused resi is "Perlu resi / gagal buat resi"; Perlu tindakan keeps only what no card describes.
+        $this->assertSame([$failed->id], $this->ids('delivery_failed'));
+        $this->assertSame([$returning->id], $this->ids('returning'));
+        $this->assertSame([$returned->id], $this->ids('returned'));
+        $this->assertSame([$refused->id], $this->ids('needs_awb'));
+        $this->assertSame([$finalFailed->id], $this->ids('action'), 'No parcel is counted in both tabs.');
         $this->assertSame([], array_intersect($this->ids('delivery_failed'), $this->ids('action')));
         $this->assertSame([$pickup->id], $this->ids('pickup_failed'));
         $this->assertNotContains($delivered->id, $this->ids('delivery_failed'));
@@ -119,8 +124,8 @@ class DeliveryFailedTabTest extends TestCase
         $tabs = Livewire::test(ListShipments::class)->instance()->getTabs();
         $keys = array_keys($tabs);
         $this->assertSame(array_search('transit', $keys, true) + 1, array_search('delivery_failed', $keys, true), 'Right after Dalam perjalanan.');
-        $this->assertSame('Gagal dikirim', $tabs['delivery_failed']->getLabel());
-        $this->assertEquals(2, $tabs['delivery_failed']->getBadge());
+        $this->assertSame('Gagal antar', $tabs['delivery_failed']->getLabel());
+        $this->assertEquals(1, $tabs['delivery_failed']->getBadge());
         $this->assertSame('danger', $tabs['delivery_failed']->getBadgeColor());
     }
 
@@ -219,11 +224,11 @@ class DeliveryFailedTabTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_a_returned_parcel_can_get_its_cause_recorded_from_perlu_tindakan(): void
+    public function test_a_returned_parcel_can_get_its_cause_recorded_from_retur_sudah_kembali(): void
     {
         $returned = $this->failed('Retur', '2026-11-29 14:00', ['status' => ShipmentStatus::RETURNED, 'final_at' => now()]);
 
-        Livewire::test(ListShipments::class)->set('activeTab', 'action')
+        Livewire::test(ListShipments::class)->set('activeTab', 'returned')
             ->assertTableActionHidden('copyCourier', $returned)
             ->callTableAction('recordFollowUp', $returned, ['outcome' => 'address_updated']);
 
@@ -268,7 +273,8 @@ class DeliveryFailedTabTest extends TestCase
             }
         }
 
-        // They still appear in the Gagal dikirim tab.
-        Livewire::test(ListShipments::class)->set('activeTab', 'delivery_failed')->assertCanSeeTableRecords([$failed, $returning]);
+        // They still appear in Pengiriman: Gagal antar, and Retur dalam perjalanan (Prompt BC).
+        Livewire::test(ListShipments::class)->set('activeTab', 'delivery_failed')->assertCanSeeTableRecords([$failed]);
+        Livewire::test(ListShipments::class)->set('activeTab', 'returning')->assertCanSeeTableRecords([$returning]);
     }
 }

@@ -350,10 +350,20 @@ class Shipment extends Model
         'printed' => 'Sudah dicetak, menunggu dijemput',
         'pickup_failed' => 'Gagal dijemput',
         'transit' => 'Dalam perjalanan',
-        'delivery_failed' => 'Gagal dikirim',
+        'delivery_failed' => 'Gagal antar',
         'action' => 'Perlu tindakan',
         'done' => 'Selesai',
         'cancelled' => 'Dibatalkan',
+    ];
+
+    /**
+     * The status cards of the Pengiriman page (Prompt BC): every parcel is in exactly one of them, so together they
+     * add up to the "Semua" tab. "action" (Perlu tindakan) holds what no other card describes (a label that could
+     * not be fetched, a parcel without resi or status that does not fit), so it is not listed here.
+     */
+    public const CARD_TABS = [
+        'needs_awb', 'balance', 'unprinted', 'printed', 'pickup_failed', 'shipping', 'out_for_delivery',
+        'delivery_failed', 'returning', 'returned', 'done', 'cancelled',
     ];
 
     /** The parcels of one tab of the Pengiriman menu. */
@@ -361,29 +371,39 @@ class Shipment extends Model
     {
         $waiting = fn (Builder $q) => $q->where('state', self::SHIPPED)->whereNotNull('awb')->whereNull('final_at')
             ->where(fn ($q) => $q->whereNull('status')->orWhere('status', ShipmentStatus::AWB_CREATED));
+        // A parcel the courier has, not finished yet, with one of these courier statuses.
+        $moving = fn (Builder $q, array $statuses) => $q->where('state', self::SHIPPED)->whereNull('final_at')->whereIn('status', $statuses);
 
         return match ($tab) {
+            // The cards (CARD_TABS): one parcel, one card.
+            'needs_awb' => $query->whereIn('state', [self::PENDING, self::ORDERED, self::FAILED])
+                // Not "Menunggu saldo" (the exact opposite of 'balance' below).
+                ->where(fn ($q) => $q->where('state', self::FAILED)->orWhereNull('balance_wait_at')->orWhereNotNull('awb')),
+            'balance' => $query->whereIn('state', [self::PENDING, self::ORDERED])->whereNotNull('balance_wait_at')->whereNull('awb'),
             'unprinted' => $waiting($query)->where(fn ($q) => $q->whereNull('source')->orWhere('source', '!=', self::MANUAL))
                 ->whereNull('printed_at')->where(fn ($q) => $q->whereNotNull('label_path')->orWhereNull('label_failed_at')),
             'printed' => $waiting($query)->where(fn ($q) => $q->whereNotNull('printed_at')->orWhere('source', self::MANUAL)),
-            'transit' => $query->where('state', self::SHIPPED)->whereNull('final_at')
-                ->whereIn('status', [ShipmentStatus::PICKED_UP, ShipmentStatus::IN_TRANSIT, ShipmentStatus::OUT_FOR_DELIVERY]),
+            'pickup_failed' => $moving($query, [ShipmentStatus::PICKUP_FAILED]),
+            'shipping' => $moving($query, [ShipmentStatus::PICKED_UP, ShipmentStatus::IN_TRANSIT]),
+            'out_for_delivery' => $moving($query, [ShipmentStatus::OUT_FOR_DELIVERY]),
+            // A failed delivery that is not (yet) on its way back; a return in transit is 'returning'.
+            'delivery_failed' => $moving($query, [ShipmentStatus::DELIVERY_FAILED]),
+            'returning' => $moving($query, [ShipmentStatus::RETURNING]),
+            'returned' => $query->where('state', self::SHIPPED)->where('status', ShipmentStatus::RETURNED),
+            'done' => $query->where('state', self::SHIPPED)->where('status', ShipmentStatus::DELIVERED),
+            'cancelled' => $query->where(fn ($q) => $q->where('state', self::CANCELLED)
+                ->orWhere(fn ($q) => $q->where('state', self::SHIPPED)->where('status', ShipmentStatus::CANCELLED))),
+            // Everything no other card holds.
+            'action' => $query->whereNotIn('shipments.id', static::query()->withoutGlobalScopes()->select('shipments.id')
+                ->where(function (Builder $q) {
+                    foreach (self::CARD_TABS as $card) {
+                        $q->orWhere(fn (Builder $q) => $q->tab($card));
+                    }
+                })),
+            // Older tabs and short tabs (not cards): they may overlap the cards.
+            'transit' => $moving($query, [ShipmentStatus::PICKED_UP, ShipmentStatus::IN_TRANSIT, ShipmentStatus::OUT_FOR_DELIVERY]),
             'awaiting' => $query->whereIn('state', [self::PENDING, self::ORDERED])->whereNull('error'),
-            'balance' => $query->whereIn('state', [self::PENDING, self::ORDERED])->whereNotNull('balance_wait_at')->whereNull('awb'),
-            // Failed pickups and failed deliveries have their own tabs, so they are not counted twice here
-            // (actionNeeded() still counts them). Null-safe: a parcel without a status stays.
-            'action' => $this->scopeActionNeeded($query)->where(fn ($q) => $q->whereNull('status')->orWhere('status', '!=', ShipmentStatus::PICKUP_FAILED))
-                ->where(fn ($q) => $q->whereNull('status')->orWhereNotIn('status', self::DELIVERY_FAILED_TAB)->orWhereNotNull('final_at')->orWhere('state', '!=', self::SHIPPED)),
-            'delivery_failed' => $query->where('state', self::SHIPPED)->whereNull('final_at')->whereIn('status', self::DELIVERY_FAILED_TAB),
-            'pickup_failed' => $query->where('state', self::SHIPPED)->whereNull('final_at')->where('status', ShipmentStatus::PICKUP_FAILED),
-            'done' => $query->where('status', ShipmentStatus::DELIVERED),
-            'cancelled' => $query->where('state', self::CANCELLED),
-            // Summary cards and short tabs of the Pengiriman page (ListShipments::CARDS / GROUPS); the tabs above stay.
-            'needs_awb' => $query->whereIn('state', [self::PENDING, self::ORDERED, self::FAILED]),
-            'shipping' => $query->where('state', self::SHIPPED)->whereNull('final_at')->whereIn('status', [ShipmentStatus::PICKED_UP, ShipmentStatus::IN_TRANSIT]),
-            'out_for_delivery' => $query->where('state', self::SHIPPED)->whereNull('final_at')->where('status', ShipmentStatus::OUT_FOR_DELIVERY),
             'returns' => $query->whereIn('status', [ShipmentStatus::RETURNING, ShipmentStatus::RETURNED]),
-            'returning' => $query->where('state', self::SHIPPED)->whereNull('final_at')->where('status', ShipmentStatus::RETURNING),
             'ongoing' => $query->where('state', '!=', self::CANCELLED)->whereNull('final_at'),
             'finished' => $query->where(fn ($q) => $q->where('state', self::CANCELLED)->orWhereNotNull('final_at')),
             default => $query,
@@ -393,7 +413,7 @@ class Shipment extends Model
     /**
      * Everything a person has to act on: refused or stuck resi, a courier status of ShipmentStatus::ACTION (failed
      * pickups included), a label that could not be fetched. The shipping summary, daily report and their warnings
-     * count this; the "Perlu tindakan" tab is this without the "Gagal dijemput" and "Gagal dikirim" tabs.
+     * count this. The "Perlu tindakan" card of the Pengiriman page is narrower: only what no other card holds.
      */
     public function scopeActionNeeded(Builder $query): Builder
     {
@@ -403,7 +423,7 @@ class Shipment extends Model
             ->orWhere(fn ($q) => $q->where('state', self::SHIPPED)->whereNull('printed_at')->whereNull('label_path')->whereNotNull('label_failed_at')));
     }
 
-    /** Statuses of the "Gagal dikirim" tab (while not final). */
+    /** Failed or returning parcels CS can still act on with the courier (follow-up, "Salin data untuk kurir"). */
     public const DELIVERY_FAILED_TAB = [ShipmentStatus::DELIVERY_FAILED, ShipmentStatus::RETURNING];
 
     /** Failed deliveries, the oldest failure first. */
