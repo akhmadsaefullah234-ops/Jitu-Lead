@@ -19,6 +19,7 @@ use App\Filament\Resources\Shipments\Pages\ListShipments;
 use App\Filament\Resources\Shipments\ShipmentResource;
 use App\Filament\Support\ShipmentActions;
 use App\Filament\Support\ShipmentTimeline;
+use App\Filament\Widgets\Dashboard\ActionList;
 use App\Jobs\FetchShipmentAwb;
 use App\Leads\AddressCheck;
 use App\Leads\ChatShippingDetails;
@@ -3160,7 +3161,8 @@ class EverproShippingTest extends TestCase
         $this->assertSame(1, $row['count']);
         $this->assertSame([$fromTasks->id], array_column($row['leads'], 'id'));
 
-        Livewire::test(ListShipments::class)
+        // Perlu ditindak is on the Dasbor only (Prompt BC susulan).
+        Livewire::test(ActionList::class)
             ->assertSee('Rina Kartika')
             ->callAction(TestAction::make('confirmPayment')->arguments(['lead' => $fromTasks->id]));
         $lead = $this->inShop(fn () => $fromTasks->fresh());
