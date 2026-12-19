@@ -101,8 +101,12 @@ class CtwaReadiness
         $since = now()->subDays($days);
         $events = [];
 
-        foreach (ConversionEvent::query()->where('created_at', '>=', $since)->selectRaw('event_name, trigger, count(*) as n')->groupBy('event_name', 'trigger')->get() as $row) {
-            $events[$row->event_name][$row->trigger] = (int) $row->n;
+        // A "Catat saja" stage event stays in the CRM: shown apart as "crm", never as sent.
+        $crm = "coalesce(results->>'".PipelineConversions::RECORD_ONLY."', 'false') = 'true'";
+
+        foreach (ConversionEvent::query()->where('created_at', '>=', $since)->selectRaw("event_name, trigger, {$crm} as crm, count(*) as n")->groupByRaw("event_name, trigger, {$crm}")->get() as $row) {
+            $key = $row->crm ? 'crm' : $row->trigger;
+            $events[$row->event_name][$key] = ($events[$row->event_name][$key] ?? 0) + (int) $row->n;
         }
 
         $labels = [];

@@ -12,6 +12,26 @@
 
     <x-filament::section heading="Event dari pipeline" description="Lead dari WhatsApp dan perpindahan tahap juga bisa dilaporkan ke Meta dan TikTok. Atur di tombol “Event dari pipeline” di atas.">
         <div style="font-size:.9rem">{{ $this->pipelineSummary() }}</div>
+        @foreach ($this->doubleSendWarnings() as $warning)
+            <div data-double-warning style="margin-top:.75rem;border-radius:.5rem;padding:.6rem .8rem;background:#fef3c7;color:#92400e;font-size:.875rem;font-weight:600">{{ $warning }}</div>
+        @endforeach
+        @if ($note = $this->purchaseNote())
+            <div data-purchase-note style="margin-top:.75rem;border-radius:.5rem;padding:.6rem .8rem;background:#e0e7ff;color:#3730a3;font-size:.875rem">{{ $note }}</div>
+        @endif
+        @if ($recent = $this->recentEvents())
+            <div style="margin-top:.75rem;font-size:.875rem">
+                <div style="font-weight:600">30 hari terakhir</div>
+                @foreach ($recent as $event => $n)
+                    <div data-recent-event="{{ $event }}">{{ $event }}:
+                        {{ collect([
+                            $n['form'] ? $n['form'].' dari formulir (dikirim)' : null,
+                            $n['sent'] ? $n['sent'].' dari pipeline (dikirim)' : null,
+                            $n['crm'] ? $n['crm'].' dicatat di CRM (tidak dikirim ke Meta)' : null,
+                        ])->filter()->implode(' · ') }}
+                    </div>
+                @endforeach
+            </div>
+        @endif
     </x-filament::section>
 
     <div style="display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr))">

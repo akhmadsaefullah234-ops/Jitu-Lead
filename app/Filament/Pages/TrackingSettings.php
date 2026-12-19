@@ -7,6 +7,7 @@ use App\Enums\Role;
 use App\Filament\Concerns\InSettingsAndTools;
 use App\Filament\Support\NoAutofill;
 use App\Jobs\SendConversionEvents;
+use App\Models\ConversionEvent;
 use App\Models\Stage;
 use App\Models\TrackingSetting;
 use App\Models\WaChannel;
@@ -24,6 +25,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\HtmlString;
@@ -103,12 +105,88 @@ class TrackingSettings extends Page
             .(isset($last['event']) ? ' ('.$last['event'].(isset($last['status']) ? ', HTTP '.$last['status'] : '').')' : (isset($last['status']) ? ' (HTTP '.$last['status'].')' : ''));
     }
 
-    /** @return array{enabled: bool, hot: ?string, stages: array<int, string>, messaging: bool, contact: bool} */
+    /** @return array{enabled: bool, hot: ?string, stages: array<int, string>, messaging: bool, contact: bool, record_only: list<int>} */
     public function pipeline(): array
     {
         $s = $this->settings();
 
-        return $s?->pipeline_events !== null ? $s->pipeline() : (TrackingSetting::starting() ?? PipelineConversions::defaults(Industry::current()->key));
+        return ($s?->pipeline_events !== null ? $s->pipeline() : (TrackingSetting::starting() ?? PipelineConversions::defaults(Industry::current()->key))) + ['record_only' => []];
+    }
+
+    /** "Purchase akan terkirim dua kali untuk orang yang sama.": a form and a stage that is not "Catat saja" both send the event. */
+    public static function doubleWarning(string $event): string
+    {
+        return $event.' akan terkirim dua kali untuk orang yang sama.';
+    }
+
+    /**
+     * Warnings for events a form sends and an enabled stage sends too (not "Catat saja"): Meta counts both, since
+     * the form's event_id and the stage's are different.
+     *
+     * @return list<string>
+     */
+    public function doubleSendWarnings(): array
+    {
+        $p = $this->pipeline();
+        $settings = $this->settings();
+
+        if (! $p['enabled'] || $settings === null) {
+            return [];
+        }
+
+        $formEvents = $settings->formMetaEvents();
+        $names = Stage::query()->whereIn('id', array_keys($p['stages']))->pluck('name', 'id');
+        $out = [];
+
+        foreach ($p['stages'] as $stageId => $event) {
+            if (in_array($event, $formEvents, true) && ! in_array($stageId, $p['record_only'], true) && isset($names[$stageId])) {
+                $out[$event] = self::doubleWarning($event).' Formulir dan tahap "'.$names[$stageId].'" sama-sama mengirimnya. Tandai tahap itu "Catat saja" atau ganti event formulir.';
+            }
+        }
+
+        return array_values($out);
+    }
+
+    /**
+     * "Angka Purchase di Meta = pengisi formulir. Closing CRM = tahap Dikemas & dikirim." when a form sends Purchase,
+     * so the owner does not read Meta's Purchase as the CRM's closings. Null otherwise.
+     */
+    public function purchaseNote(): ?string
+    {
+        $settings = $this->settings();
+
+        if ($settings === null || ! in_array('Purchase', $settings->formMetaEvents(), true)) {
+            return null;
+        }
+
+        $p = $this->pipeline();
+        $closing = Stage::query()->whereIn('id', array_keys(array_filter($p['stages'], fn ($e) => $e === 'Purchase')))->orderBy('position')->pluck('name')->all();
+
+        return 'Angka Purchase di Meta = pengisi formulir.'.($closing !== [] ? ' Closing CRM = tahap '.implode(', ', $closing).'.' : '');
+    }
+
+    /**
+     * Last 30 days of events, apart by how they went: sent from a form, sent from the pipeline, or only recorded in
+     * the CRM ("Catat saja").
+     *
+     * @return array<string, array{form: int, sent: int, crm: int}>
+     */
+    public function recentEvents(): array
+    {
+        $rows = ConversionEvent::query()->where('created_at', '>=', now()->subDays(30))
+            ->selectRaw("event_name, trigger, coalesce(results->>'".PipelineConversions::RECORD_ONLY."', 'false') = 'true' as crm, count(*) as n")
+            ->groupByRaw("event_name, trigger, coalesce(results->>'".PipelineConversions::RECORD_ONLY."', 'false') = 'true'")->get();
+        $out = [];
+
+        foreach ($rows as $row) {
+            $key = $row->trigger === PipelineConversions::FORM ? 'form' : ($row->crm ? 'crm' : 'sent');
+            $out[$row->event_name] ??= ['form' => 0, 'sent' => 0, 'crm' => 0];
+            $out[$row->event_name][$key] += (int) $row->n;
+        }
+
+        ksort($out);
+
+        return $out;
     }
 
     /** "Order masuk: InitiateCheckout · Hot: Lead" for the page, or why nothing is sent. */
@@ -117,7 +195,7 @@ class TrackingSettings extends Page
         $p = $this->pipeline();
         $names = Stage::query()->whereIn('id', array_keys($p['stages']))->pluck('name', 'id');
         $parts = array_filter([
-            ...array_map(fn ($id, $event) => isset($names[$id]) ? $names[$id].': '.$event : null, array_keys($p['stages']), $p['stages']),
+            ...array_map(fn ($id, $event) => isset($names[$id]) ? $names[$id].': '.$event.(in_array($id, $p['record_only'], true) ? ' (catat saja, tidak dikirim)' : '') : null, array_keys($p['stages']), $p['stages']),
             $p['hot'] ? 'Lead ditandai Hot: '.$p['hot'] : null,
             ($p['contact'] ?? false) ? 'Klien membalas pertama kali: Contact' : null,
         ]);
@@ -192,6 +270,10 @@ class TrackingSettings extends Page
                     ])->save();
 
                     Notification::make()->title('Pelacakan disimpan')->success()->send();
+
+                    foreach ($this->doubleSendWarnings() as $warning) {
+                        Notification::make()->title('Event terkirim dua kali')->body($warning)->warning()->persistent()->send();
+                    }
                 }),
             $this->pipelineAction(),
             $this->jituDefaultsAction(),
@@ -211,15 +293,21 @@ class TrackingSettings extends Page
                 $p = $this->pipeline();
 
                 return ['enabled' => $p['enabled'], 'hot' => $p['hot'] ?? '', 'messaging' => $p['messaging'], 'contact' => $p['contact'] ?? false,
-                    'stages' => collect(Stage::query()->pluck('id'))->mapWithKeys(fn ($id) => ['s'.$id => $p['stages'][$id] ?? ''])->all()];
+                    'stages' => collect(Stage::query()->pluck('id'))->mapWithKeys(fn ($id) => ['s'.$id => $p['stages'][$id] ?? ''])->all(),
+                    'record_only' => collect(Stage::query()->pluck('id'))->mapWithKeys(fn ($id) => ['s'.$id => in_array($id, $p['record_only'], true)])->all()];
             })
             ->schema(fn () => [
                 Toggle::make('enabled')->label('Kirim event dari pipeline')
                     ->helperText('Butuh Pixel ID dan token Conversions API Meta (atau Pixel ID dan token Events API TikTok) di "Atur pelacakan".'),
                 Select::make('hot')->label('Lead ditandai Hot → event')->options($none + PipelineConversions::EVENTS)->native(false)->selectablePlaceholder(false),
                 Section::make('Tahap → event')->description('Event dikirim saat lead masuk ke tahap itu, baik dipindah agen, otomatisasi tahap, maupun AI.')
-                    ->schema(Stage::query()->orderBy('position')->orderBy('id')->get()->map(fn (Stage $stage) => Select::make('stages.s'.$stage->getKey())->label($stage->name)
-                        ->options($none + PipelineConversions::EVENTS)->native(false)->selectablePlaceholder(false))->all()),
+                    ->schema(Stage::query()->orderBy('position')->orderBy('id')->get()->flatMap(fn (Stage $stage) => [
+                        Select::make('stages.s'.$stage->getKey())->label($stage->name)
+                            ->options($none + PipelineConversions::EVENTS)->native(false)->selectablePlaceholder(false)->live(),
+                        Toggle::make('record_only.s'.$stage->getKey())->label('Catat saja, jangan kirim ke Meta/TikTok/Google')
+                            ->helperText('Tetap dihitung di CRM (laporan, Dasbor), tetapi tidak dikirim ke platform iklan. Pakai bila formulir sudah mengirim event yang sama.')
+                            ->visible(fn (Get $get) => filled($get('stages.s'.$stage->getKey()))),
+                    ])->all()),
                 Toggle::make('contact')->label('Klien membalas pertama kali → Contact')
                     ->helperText('Sekali per lead, saat klien menulis setelah pesan pertama dari kita. Sinyal percakapan dua arah yang kuat untuk iklan Klik ke WhatsApp.'),
                 Toggle::make('messaging')->label('Conversions API for Business Messaging (beta)')
@@ -229,19 +317,28 @@ class TrackingSettings extends Page
                 $setting = TrackingSetting::current() ?? new TrackingSetting;
                 $valid = fn ($e) => is_string($e) && array_key_exists($e, PipelineConversions::EVENTS) ? $e : null;
                 $stages = [];
+                $recordOnly = [];
 
                 foreach (Stage::query()->pluck('id') as $id) {
                     if (($event = $valid($data['stages']['s'.$id] ?? null)) !== null) {
                         $stages[$id] = $event;
+
+                        if ((bool) ($data['record_only']['s'.$id] ?? false)) {
+                            $recordOnly[] = $id;
+                        }
                     }
                 }
 
                 $setting->fill(['pipeline_events' => [
                     'enabled' => (bool) ($data['enabled'] ?? false), 'hot' => $valid($data['hot'] ?? null), 'stages' => $stages, 'messaging' => (bool) ($data['messaging'] ?? false),
                     'contact' => (bool) ($data['contact'] ?? false),
-                ]])->save();
+                ] + ($recordOnly !== [] ? ['record_only' => $recordOnly] : [])])->save();
 
                 Notification::make()->title('Event dari pipeline disimpan')->success()->send();
+
+                foreach ($this->doubleSendWarnings() as $warning) {
+                    Notification::make()->title('Event terkirim dua kali')->body($warning)->warning()->persistent()->send();
+                }
 
                 if ((bool) ($data['messaging'] ?? false) && ! self::hasCloudApiNumber()) {
                     Notification::make()->title('Business Messaging tidak berlaku untuk nomor Anda')->body(self::MESSAGING_WARNING)->warning()->persistent()->send();

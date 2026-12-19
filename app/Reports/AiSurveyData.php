@@ -12,6 +12,7 @@ use App\Models\WaChannel;
 use App\Models\WaLabelEvent;
 use App\Support\CurrentTenant;
 use App\Support\Period;
+use App\Tracking\PipelineConversions;
 use App\WhatsApp\BusinessLabels;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -129,7 +130,8 @@ class AiSurveyData
 
         $events = $period->apply(ConversionEvent::query(), 'created_at')->where('trigger', 'stage')->reorder()
             ->selectRaw("event_name, sum(case when results->'meta'->>'ok' = 'true' then 1 else 0 end) as sent,
-                sum(case when results->'meta'->>'ok' = 'false' then 1 else 0 end) as failed, count(*) as total")
+                sum(case when results->'meta'->>'ok' = 'false' then 1 else 0 end) as failed,
+                sum(case when results->>'".PipelineConversions::RECORD_ONLY."' = 'true' then 1 else 0 end) as recorded, count(*) as total")
             ->groupBy('event_name')->get()->keyBy('event_name');
 
         $channel = WaChannel::query()->ofType(WaChannelType::Gateway)->orderBy('position')->orderBy('id')->first();
@@ -164,7 +166,9 @@ class AiSurveyData
                     'event' => $event,
                     'event_sent' => $event ? (int) ($events[$event]->sent ?? 0) : null,
                     'event_failed' => $event ? (int) ($events[$event]->failed ?? 0) : null,
-                    'event_waiting' => $event ? (int) (($events[$event]->total ?? 0) - ($events[$event]->sent ?? 0) - ($events[$event]->failed ?? 0)) : null,
+                    'event_waiting' => $event ? (int) (($events[$event]->total ?? 0) - ($events[$event]->sent ?? 0) - ($events[$event]->failed ?? 0) - ($events[$event]->recorded ?? 0)) : null,
+                    // "Catat saja": counted in the CRM, never sent to Meta.
+                    'event_recorded' => $event ? (int) ($events[$event]->recorded ?? 0) : null,
                     'label' => $label,
                     'label_shared' => $label !== null && ! $first,
                     'label_sent' => $labelCount(['sent']),

@@ -33,6 +33,12 @@ class PipelineConversions
     /** The trigger of an event a web form sent from the browser and the server. */
     public const FORM = 'form';
 
+    /**
+     * Marks (in conversion_events.results) a stage event the agency asked to record only ("Catat saja"): it counts in
+     * the CRM like any stage event and is never queued for an ad platform.
+     */
+    public const RECORD_ONLY = 'crm_only';
+
     /** The Meta events a stage or "Hot" can send. */
     public const EVENTS = [
         'Lead' => 'Lead (calon pelanggan)',
@@ -107,19 +113,23 @@ class PipelineConversions
         }
 
         if ($stageId !== null && ($event = $pipeline['stages'][$stageId] ?? null) !== null) {
-            $events[] = [$event, 'stage'];
+            $events[] = [$event, 'stage', in_array($stageId, $pipeline['record_only'] ?? [], true)];
         }
 
-        foreach ($events as [$event, $trigger]) {
-            $this->send($lead, $event, $trigger, $at, $pipeline);
+        foreach ($events as $row) {
+            $this->send($lead, $row[0], $row[1], $at, $pipeline, $row[2] ?? false);
         }
     }
 
     /**
      * Queues one event for the lead unless it already sent it: by any route (a web form's event counts too), so
-     * one person is never counted twice for the same event. A Purchase is the exception: once per order.
+     * one person is never counted twice for the same event. A Purchase is the exception: once per order, and only
+     * stage Purchases count for it (a form that sends Purchase never holds back the stage's).
+     *
+     * $recordOnly ("Catat saja"): the row is written the same way, so CRM counts do not change, but nothing is
+     * queued; the lead's history says it stayed in the CRM.
      */
-    public function send(Lead $lead, string $event, string $trigger, int $at, array $pipeline): ?ConversionEvent
+    public function send(Lead $lead, string $event, string $trigger, int $at, array $pipeline, bool $recordOnly = false): ?ConversionEvent
     {
         if ($event !== 'Purchase' && $this->alreadySent($lead, $event)) {
             return null;
@@ -127,15 +137,38 @@ class PipelineConversions
 
         $eventId = self::eventId($lead, $event);
 
-        $record = ConversionEvent::query()->createOrFirst(['event_id' => $eventId], ['lead_id' => $lead->getKey(), 'event_name' => $event, 'trigger' => $trigger]);
+        $record = ConversionEvent::query()->createOrFirst(['event_id' => $eventId], ['lead_id' => $lead->getKey(), 'event_name' => $event, 'trigger' => $trigger]
+            + ($recordOnly ? ['results' => [self::RECORD_ONLY => true]] : []));
 
         if (! $record->wasRecentlyCreated) {
             return null;
         }
 
+        if ($recordOnly) {
+            $lead->activities()->create([
+                'type' => 'note',
+                'body' => self::recordOnlyNote($event),
+                'meta' => ['conversion' => $event, 'destination' => null, 'record_only' => true, 'event_id' => $eventId],
+            ]);
+
+            return $record;
+        }
+
         SendConversionEvents::dispatch((int) $lead->tenant_id, $this->payload($lead, $event, $eventId, $at, $trigger, $pipeline, $record->getKey())->toArray());
 
         return $record;
+    }
+
+    /** "Purchase dicatat di CRM (tidak dikirim ke Meta)" for the lead's history. */
+    public static function recordOnlyNote(string $event): string
+    {
+        return $event.' dicatat di CRM (tidak dikirim ke Meta)';
+    }
+
+    /** Whether a conversion_events row was only recorded in the CRM ("Catat saja"), never sent. */
+    public static function isRecordOnly(ConversionEvent $event): bool
+    {
+        return (bool) (((array) $event->results)[self::RECORD_ONLY] ?? false);
     }
 
     /**

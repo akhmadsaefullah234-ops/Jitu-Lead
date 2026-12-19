@@ -63,7 +63,7 @@
                             <td>{{ $s['name'] }}</td>
                             <td class="n" data-label="Masuk">{{ $n($s['entered']) }}</td>
                             <td data-label="Event Meta">@if ($s['event']) {{ $s['event'] }} @else <span class="as-muted">tidak ada</span> @endif</td>
-                            <td class="n" data-label="Event terkirim">@if ($s['event']) {{ $n($s['event_sent']) }}@if ($s['event_waiting']) <span class="as-muted">+{{ $s['event_waiting'] }} antre</span>@endif @if ($s['event_failed']) <span class="as-bad">{{ $s['event_failed'] }} gagal</span>@endif @else <span class="as-muted">–</span> @endif</td>
+                            <td class="n" data-label="Event terkirim">@if ($s['event']) {{ $n($s['event_sent']) }}@if ($s['event_waiting']) <span class="as-muted">+{{ $s['event_waiting'] }} antre</span>@endif @if ($s['event_failed']) <span class="as-bad">{{ $s['event_failed'] }} gagal</span>@endif @if ($s['event_recorded'] ?? 0) <span class="as-muted">{{ $s['event_recorded'] }} dicatat di CRM (tidak dikirim ke Meta)</span>@endif @else <span class="as-muted">–</span> @endif</td>
                             <td data-label="Label">@if ($s['label']) {{ $s['label'] }} @else <span class="as-muted">tidak ada</span> @endif</td>
                             <td class="n" data-label="Label terpasang">@if ($s['label_shared']) <span class="as-muted">dihitung di atas</span> @elseif ($s['label']) {{ $n($s['label_sent']) }}@if ($s['label_open']) <span class="as-muted">+{{ $s['label_open'] }} menunggu</span>@endif @if ($s['label_failed']) <span class="as-bad">{{ $s['label_failed'] }} gagal</span>@endif @else <span class="as-muted">–</span> @endif</td>
                         </tr>
