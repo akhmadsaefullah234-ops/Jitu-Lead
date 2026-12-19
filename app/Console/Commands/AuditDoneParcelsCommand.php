@@ -14,6 +14,7 @@ use App\Models\Stage;
 use App\Models\Tenant;
 use App\Shipping\Carriers\ShipmentStatus;
 use App\Support\CurrentTenant;
+use App\Tracking\PipelineConversions;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -121,7 +122,8 @@ class AuditDoneParcelsCommand extends Command
                 'entered_at' => $since?->copy()->timezone(app(CurrentTenant::class)->get()?->timezone ?: 'Asia/Jakarta')->format('d-m-Y H:i'),
                 'how' => $entered === null ? '-' : (str_starts_with((string) $entered->body, 'Pindah otomatis') ? 'otomatis: '.(((array) $entered->meta)['auto'] ?? '') : 'manual'),
                 'events' => $since === null ? [] : ConversionEvent::query()->where('lead_id', $lead->getKey())->where('created_at', '>=', $since)
-                    ->orderBy('id')->get()->map(fn (ConversionEvent $e) => $e->event_name.' ('.$e->created_at->format('d-m H:i').')')->all(),
+                    ->orderBy('id')->get()->map(fn (ConversionEvent $e) => $e->event_name.' ('.$e->created_at->format('d-m H:i').')'
+                        .(PipelineConversions::isRecordOnly($e) ? ' dicatat di CRM, tidak dikirim' : ($e->trigger === PipelineConversions::FORM ? ' dari formulir' : '')))->all(),
             ];
         }
 

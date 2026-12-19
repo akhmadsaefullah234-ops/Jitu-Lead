@@ -80,8 +80,10 @@ class TrackingSetting extends Model
     /**
      * Which events the CRM sends by itself (App\Tracking\PipelineConversions): stage id => Meta event, the event
      * for a lead turning Hot, and the business messaging beta. Off and unmapped until the agency saves it.
+     * record_only: mapped stages whose event is only recorded in the CRM (conversion_events, counted as a closing like
+     * any stage event) and never sent to an ad platform; empty unless the agency ticks "Catat saja".
      *
-     * @return array{enabled: bool, hot: ?string, stages: array<int, string>, messaging: bool, contact: bool}
+     * @return array{enabled: bool, hot: ?string, stages: array<int, string>, messaging: bool, contact: bool, record_only: list<int>}
      */
     public function pipeline(): array
     {
@@ -101,7 +103,25 @@ class TrackingSetting extends Model
             'stages' => $stages,
             'messaging' => (bool) ($stored['messaging'] ?? false),
             'contact' => (bool) ($stored['contact'] ?? false),
+            'record_only' => array_values(array_unique(array_filter(array_map('intval', (array) ($stored['record_only'] ?? [])), fn (int $id) => isset($stages[$id])))),
         ];
+    }
+
+    /**
+     * Every Meta event a form can send when it is submitted: the agency's default, and each form's own choice
+     * (App\LeadForms\SubmitLeadForm). Must run inside the tenant.
+     *
+     * @return list<string>
+     */
+    public function formMetaEvents(): array
+    {
+        $events = [$this->eventFor('meta')];
+
+        foreach (LeadForm::query()->get(['id', 'submit']) as $form) {
+            $events[] = PixelEvents::eventName('meta', (array) (((array) $form->submit)['pixel'] ?? []), $this->eventFor('meta'));
+        }
+
+        return array_values(array_unique(array_filter($events)));
     }
 
     /**

@@ -23,6 +23,7 @@ use App\Models\User;
 use App\Models\WaChannel;
 use App\Support\CurrentTenant;
 use App\Support\PhoneNumber;
+use App\Tracking\CtwaReadiness;
 use App\Tracking\PipelineConversions;
 use App\WhatsApp\GatewayUrlGuard;
 use App\WhatsApp\InboundMessage;
@@ -372,7 +373,7 @@ class PipelineConversionsTest extends TestCase
             ->assertHasNoActionErrors()
             ->assertSee('Selesai: Purchase');
 
-        $this->assertSame(['enabled' => true, 'hot' => null, 'stages' => [$this->stageId('Dikemas & dikirim') => 'Purchase', $this->stageId('Selesai') => 'Purchase'], 'messaging' => false, 'contact' => false],
+        $this->assertSame(['enabled' => true, 'hot' => null, 'stages' => [$this->stageId('Dikemas & dikirim') => 'Purchase', $this->stageId('Selesai') => 'Purchase'], 'messaging' => false, 'contact' => false, 'record_only' => []],
             TrackingSetting::current()->pipeline(), 'the default stays, the cleared one goes, the new one is added');
     }
 
@@ -458,5 +459,108 @@ class PipelineConversionsTest extends TestCase
         $this->move($lead, 'Order masuk');
 
         $this->assertSame(['InitiateCheckout'], array_column($this->metaEvents(), 'event_name'), 'no Lead from Hot or from a stage mapped to Lead');
+    }
+
+    // ---- Prompt BD: "Catat saja" stages, form Purchase -------------------------------------------------------
+
+    public function test_a_record_only_stage_writes_the_row_and_the_history_but_queues_nothing(): void
+    {
+        $shipping = $this->stageId('Dikemas & dikirim');
+        $this->tracking(['record_only' => [$shipping]]);
+        $lead = $this->lead();
+        $order = $this->in(fn () => $lead->activities()->create(['type' => 'order_recorded', 'body' => 'Pesanan dicatat oleh AI: Raket x1']));
+        Queue::fake();
+
+        $this->move($lead, 'Dikemas & dikirim');
+
+        Queue::assertNothingPushed();
+        $row = $this->in(fn () => ConversionEvent::query()->sole());
+        $this->assertSame(['Purchase', 'stage', 'lead-'.$lead->getKey().'-Purchase-'.$order->getKey(), true],
+            [$row->event_name, $row->trigger, $row->event_id, PipelineConversions::isRecordOnly($row)]);
+
+        $notes = $this->in(fn () => $lead->activities()->where('type', 'note')->pluck('body')->all());
+        $this->assertSame(['Purchase dicatat di CRM (tidak dikirim ke Meta)'], $notes);
+
+        // The same order again: still one row, one note.
+        $this->move($lead, 'Order masuk');
+        $this->move($lead, 'Dikemas & dikirim');
+        $this->assertSame(1, $this->in(fn () => ConversionEvent::query()->where('event_name', 'Purchase')->count()));
+        $this->assertSame(1, $this->in(fn () => $lead->activities()->where('type', 'note')->count()));
+    }
+
+    public function test_an_ordinary_stage_still_queues_beside_a_record_only_one(): void
+    {
+        $this->tracking(['record_only' => [$this->stageId('Dikemas & dikirim')]]);
+        $lead = $this->lead();
+        Queue::fake();
+
+        $this->move($lead, 'Order masuk');
+
+        Queue::assertPushed(SendConversionEvents::class, 1);
+        Queue::assertPushed(SendConversionEvents::class, fn (SendConversionEvents $job) => $job->payload['event']['meta'] === 'InitiateCheckout');
+        $this->assertFalse(PipelineConversions::isRecordOnly($this->in(fn () => ConversionEvent::query()->sole())));
+    }
+
+    public function test_a_form_purchase_is_not_a_closing_and_never_holds_back_the_stage_purchase(): void
+    {
+        $setting = $this->tracking();
+        $this->in(fn () => $setting->update(['meta_event' => 'Purchase']));
+        $token = $this->shop->regenerateCaptureToken();
+
+        $this->postJson("/capture/{$token}", ['name' => 'Sinta', 'phone' => '081277778888', 'event_id' => 'evt-form-1'])->assertOk();
+        $lead = $this->in(fn () => Lead::query()->where('phone', '+6281277778888')->firstOrFail());
+        $order = $this->in(fn () => $lead->activities()->create(['type' => 'order_recorded', 'body' => 'Pesanan dicatat oleh agen: Raket x1']));
+
+        $this->move($lead, 'Dikemas & dikirim');
+        $this->move($lead, 'Order masuk');
+        $this->move($lead, 'Dikemas & dikirim');
+
+        $rows = $this->in(fn () => ConversionEvent::query()->where('event_name', 'Purchase')->orderBy('id')->get()->map(fn ($e) => $e->trigger)->all());
+        $this->assertSame(['form', 'stage'], $rows, 'the form\'s Purchase and one stage Purchase for the order');
+        $this->assertSame(['evt-form-1', 'lead-'.$lead->getKey().'-Purchase-'.$order->getKey()],
+            array_map(fn ($e) => $e['event_id'], array_values(array_filter($this->metaEvents(), fn ($e) => $e['event_name'] === 'Purchase'))),
+            'different event_ids: both reach Meta, which is why the stage must be "Catat saja" once the form sends Purchase');
+
+        // Closings counted from the stage only.
+        $this->actingInTenant($this->adminOf($this->shop), $this->shop);
+        $summary = app(CtwaReadiness::class)->summary();
+        $this->assertSame(['form' => 1, 'stage' => 1], $summary['events']['Purchase']);
+        $this->assertSame(['form' => 1, 'sent' => 1, 'crm' => 0], Livewire::test(TrackingSettings::class)->instance()->recentEvents()['Purchase']);
+    }
+
+    public function test_the_settings_page_warns_when_a_form_and_a_stage_both_send_purchase_until_the_stage_is_record_only(): void
+    {
+        $setting = $this->tracking();
+        $this->in(fn () => $setting->update(['meta_event' => 'Purchase']));
+        $this->actingInTenant($this->adminOf($this->shop), $this->shop);
+        $shipping = $this->stageId('Dikemas & dikirim');
+
+        Livewire::test(TrackingSettings::class)
+            ->assertSee('Purchase akan terkirim dua kali untuk orang yang sama.')
+            ->assertSee('Angka Purchase di Meta = pengisi formulir. Closing CRM = tahap Dikemas &amp; dikirim.', false)
+            ->callAction('pipeline', ['enabled' => true, 'hot' => 'Lead', 'stages' => ['s'.$this->stageId('Order masuk') => 'InitiateCheckout', 's'.$shipping => 'Purchase'],
+                'record_only' => ['s'.$shipping => true]])
+            ->assertHasNoActionErrors()
+            ->assertDontSee('Purchase akan terkirim dua kali untuk orang yang sama.')
+            ->assertSee('Dikemas & dikirim: Purchase (catat saja, tidak dikirim)');
+
+        $this->assertSame([$shipping], TrackingSetting::current()->pipeline()['record_only']);
+
+        // The form sending Lead again: no warning even with the stage sent.
+        $setting->update(['meta_event' => 'Lead', 'pipeline_events' => ['record_only' => []] + $setting->fresh()->pipeline()]);
+        Livewire::test(TrackingSettings::class)->assertDontSee('akan terkirim dua kali')->assertDontSee('Angka Purchase di Meta');
+    }
+
+    public function test_an_agency_that_never_ticks_record_only_sends_as_before(): void
+    {
+        $setting = $this->tracking();
+        $this->assertSame([], $this->in(fn () => $setting->fresh()->pipeline()['record_only']));
+        $lead = $this->lead();
+        Queue::fake();
+
+        $this->move($lead, 'Dikemas & dikirim');
+
+        Queue::assertPushed(SendConversionEvents::class, fn (SendConversionEvents $job) => $job->payload['event']['meta'] === 'Purchase');
+        $this->assertSame(0, $this->in(fn () => $lead->activities()->where('type', 'note')->count()));
     }
 }

@@ -1,7 +1,7 @@
 @php
     $colors = ['ok' => ['#dcfce7', '#166534', 'Siap'], 'warn' => ['#fef3c7', '#92400e', 'Perlu dicek'], 'fail' => ['#fee2e2', '#991b1b', 'Belum'], 'manual' => ['#e0e7ff', '#3730a3', 'Cek manual']];
     $summary = $this->summary();
-    $triggers = ['stage' => 'pindah tahap', 'hot' => 'Hot', 'reply' => 'klien membalas', 'form' => 'formulir'];
+    $triggers = ['stage' => 'pindah tahap', 'hot' => 'Hot', 'reply' => 'klien membalas', 'form' => 'formulir', 'crm' => 'dicatat di CRM, tidak dikirim ke Meta'];
     $statuses = \App\Models\WaLabelEvent::STATUSES;
 @endphp
 <x-filament-panels::page>
